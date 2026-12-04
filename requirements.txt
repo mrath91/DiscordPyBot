@@ -1,0 +1,3 @@
+# Dependencies are listed in pyproject.toml. This installs them plus the bot
+# itself in editable mode, so code changes take effect without reinstalling.
+-e .
