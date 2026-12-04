@@ -1,0 +1,5 @@
+# user chat history
+chat_history: [{"role": "system", "content": "you're a chat bot."},{"role": "user", "content": "Hey what's up?"}]
+
+# user general memory
+general_memory: "markdown string of memory."

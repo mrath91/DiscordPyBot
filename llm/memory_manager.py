@@ -1,10 +1,19 @@
 from pathlib import Path
+import yaml
+
 
 MEMORY_DIR = Path(__file__).parent / "memory"
 
+
+class User:
+    def __init__(self, data):
+        self.chat_history = data.get("chat_history", [])
+        self.general_memory = data.get("general_memory", "")
+    
+
 class MemoryManager:
     def __init__(self):
-        self.memory = None
+        self.memory = []
     
     
     def load_memories(self) -> None:
@@ -12,6 +21,20 @@ class MemoryManager:
         Loads all memories in the memory directory
         """
         self.memory = [f.stem for f in MEMORY_DIR.glob("*.md")]
+        
+        for file in MEMORY_DIR.glob("*.yaml"):
+            print(f"found yaml file {file}")
+            try:
+                with open(file, "r") as f:
+                    data = yaml.safe_load(f)
+                    user_data = User(data)
+                    self.memory.append({file: user_data})
+            except FileNotFoundError as fe:
+                print(f"could not find file associated with {file}")
+            
+            except Exception as e:
+                print(f"Could not load {file}: {e}")
+                
     
     
     @staticmethod
