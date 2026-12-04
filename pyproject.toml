@@ -19,3 +19,7 @@ discordpybot = "discordpybot.bot:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+# Ship the agents' system prompts with the package
+discordpybot = ["prompts/*.md"]

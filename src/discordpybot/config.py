@@ -15,3 +15,7 @@ DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 # gitignored. Set DATA_DIR in .env to store it somewhere else.
 DATA_DIR = Path(os.getenv("DATA_DIR", PROJECT_ROOT / "data"))
 USERS_DIR = DATA_DIR / "users"
+
+# Ollama model for each agent. Override in .env to try other models.
+CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.8")
+MEMORY_MODEL = os.getenv("MEMORY_MODEL", "llama3.3")

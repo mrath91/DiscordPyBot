@@ -14,7 +14,7 @@ def parse(message: Message) -> dict:
 
     parsed_message = {
         "content": message.content,
-        "username": str(message.author.name),             # unique handle, e.g. "miles_99"
+        "username": str(message.author.name),             # unique handle
         "display_name": str(message.author.display_name), # name shown in chat (server nickname if set)
         "author": str(message.author.id),
         "channel": message.channel,

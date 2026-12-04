@@ -4,7 +4,10 @@ from pathlib import Path
 from discordpybot import config
 
 
-MAX_CHAT_HISTORY_LENGTH = 40
+# Once history grows past MAX, the memory agent folds the oldest messages into
+# the user's memory.md and removes them, keeping the most recent KEEP.
+MAX_CHAT_HISTORY_LENGTH = 20
+KEEP_RECENT_MESSAGES = 10
 
 
 class User:
@@ -16,8 +19,9 @@ class User:
         chat_history: list[dict] | None = None,
         user_memory: str = "",
     ) -> None:
+
         self.user = user
-        # Current Discord username (unique handle, e.g. "miles_99")
+        # Current Discord username (unique handle)
         self.username = username
         # Every display name / server nickname seen for this user, oldest first
         self.aliases = aliases if aliases is not None else []
@@ -86,27 +90,38 @@ class User:
             encoding="utf-8",
         )
 
+    @property
+    def display_name(self) -> str:
+        """The most recent display name seen, falling back to username or ID."""
+        return self.aliases[-1] if self.aliases else (self.username or self.user)
+
+    @property
+    def needs_compaction(self) -> bool:
+        """True when history is long enough for the memory agent to summarize."""
+        return len(self.chat_history) > MAX_CHAT_HISTORY_LENGTH
+
     def add_chat(self, messages: list[dict]) -> None:
-        """Appends messages to the chat history and saves."""
+        """
+        Appends messages to the chat history and saves. History is not trimmed
+        here: the memory agent summarizes old messages into memory.md first,
+        then removes them, so nothing is lost.
+        """
         self.chat_history.extend(messages)
-        # Ensure chat history does not exceed message limit
-        if len(self.chat_history) > MAX_CHAT_HISTORY_LENGTH:
-            self.chat_history.pop(0)
         self.save()
 
 
-if __name__ == "__main__":
-    user = User("test_user")
-    user.user_memory = "This is a test memory."
-    user.chat_history = [
-        {"role": "user", "content": "Hello!"},
-        {"role": "assistant", "content": "Hi! How are you?"},
-    ]
-    user.save()
-    user2 = User("test_user2")
-    user2.user_memory = "This is another test memory."
-    user2.chat_history = [
-        {"role": "user", "content": "Hi there!"},
-        {"role": "assistant", "content": "Hey! What's up?"},
-    ]
-    user2.save()
+# if __name__ == "__main__":
+#     user = User("test_user")
+#     user.user_memory = "This is a test memory."
+#     user.chat_history = [
+#         {"role": "user", "content": "Hello!"},
+#         {"role": "assistant", "content": "Hi! How are you?"},
+#     ]
+#     user.save()
+#     user2 = User("test_user2")
+#     user2.user_memory = "This is another test memory."
+#     user2.chat_history = [
+#         {"role": "user", "content": "Hi there!"},
+#         {"role": "assistant", "content": "Hey! What's up?"},
+#     ]
+#     user2.save()
