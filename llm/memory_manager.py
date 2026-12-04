@@ -1,60 +1,29 @@
-from pathlib import Path
-import yaml
+from llm.user import User
 
-
-MEMORY_DIR = Path(__file__).parent / "memory"
-
-
-class User:
-    def __init__(self, data):
-        self.chat_history = data.get("chat_history", [])
-        self.general_memory = data.get("general_memory", "")
-    
 
 class MemoryManager:
-    def __init__(self):
-        self.memory = []
-    
-    
-    def load_memories(self) -> None:
-        """
-        Loads all memories in the memory directory
-        """
-        self.memory = [f.stem for f in MEMORY_DIR.glob("*.md")]
-        
-        for file in MEMORY_DIR.glob("*.yaml"):
-            print(f"found yaml file {file}")
-            try:
-                with open(file, "r") as f:
-                    data = yaml.safe_load(f)
-                    user_data = User(data)
-                    self.memory.append({file: user_data})
-            except FileNotFoundError as fe:
-                print(f"could not find file associated with {file}")
-            
-            except Exception as e:
-                print(f"Could not load {file}: {e}")
-                
-    
-    
-    @staticmethod
-    def write_memory(filename: str, entry: str) -> None:
-        """
-        Writes a memory to the memory directory
-        """
-        with open (f"{MEMORY_DIR}/{filename}.md", "w", encoding="utf-8") as f:
-            f.write(entry)
-            
-    
-if __name__=="__main__":
-    memory = MemoryManager()
-    memory.load_memories()
+    def __init__(self) -> None:
+        # Users loaded so far, keyed by their ID (e.g. str(message.author.id))
+        self.users: dict[str, User] = {}
 
-    print(memory.memory)
-    
-    print("writing memory")
-    memory.write_memory("punkie_brewstir", "hello")
-    memory.load_memories()  
-    
-    
-    print(memory.memory)  
+    def get_user(self, user: str) -> User:
+        """
+        Returns the User for this ID, loading them from disk the first time.
+        A user with no saved files is created, with empty memory and
+        history, and their files are written to disk.
+        """
+        if user not in self.users:
+            new_user = User(user)
+            if new_user.folder.exists():
+                new_user.load()
+            else:
+                new_user.save()  # first time we've seen them: create their files
+            self.users[user] = new_user
+        return self.users[user]
+
+
+if __name__ == "__main__":
+    memory = MemoryManager()
+    for name in ["test_user", "test_user2"]:
+        u = memory.get_user(name)
+        print(u.user, "|", u.user_memory, "|", u.chat_history)

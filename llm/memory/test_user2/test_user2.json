@@ -1,0 +1,12 @@
+{
+  "chat_history": [
+    {
+      "role": "user",
+      "content": "Hi there!"
+    },
+    {
+      "role": "assistant",
+      "content": "Hey! What's up?"
+    }
+  ]
+}
