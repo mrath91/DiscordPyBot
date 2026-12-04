@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "discordpybot"
+version = "0.1.0"
+description = "A Discord chatbot backed by a local Ollama model, with per-user memory."
+requires-python = ">=3.10"
+dependencies = [
+    "discord.py",
+    "python-dotenv",
+    "ollama",
+]
+
+[project.scripts]
+# After `pip install -e .`, run the bot with just: discordpybot
+discordpybot = "discordpybot.bot:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

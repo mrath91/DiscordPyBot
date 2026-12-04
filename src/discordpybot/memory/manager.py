@@ -1,4 +1,4 @@
-from llm.user import User
+from discordpybot.memory.user import User
 
 
 class MemoryManager:

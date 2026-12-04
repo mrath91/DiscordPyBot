@@ -1,35 +1,17 @@
-from typing import Final
-import sys
-from pathlib import Path
-
-# Make the project root importable so this file works both as
-# `python bot/main.py` (VS Code Run button) and `python -m bot.main`.
-# Project imports (llm, message_parser, ...) must come AFTER this line.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-import llm.llm_manager as llm_manager
-from llm.memory_manager import MemoryManager
-from llm.user import User
-from message_parser.message_parser import MessageParser
-# import mcp_server.main
-# import message_parser.main
-
-from dotenv import load_dotenv
 from discord import Intents, Client, Message
-import requests
-import os
+
+from discordpybot import config, llm
+from discordpybot.memory import MemoryManager, User
+from discordpybot.parser import parse
 
 
-# step 0: load environment variables
-load_dotenv()
-TOKEN: Final[str] = os.getenv("DISCORD_TOKEN")
+# step 0: environment variables are loaded from .env in config.py
 
 # step 1: bot setup
 intents: Intents = Intents.default()
 intents.message_content = True
 client: Client = Client(intents=intents)
 memory_manager: MemoryManager = MemoryManager()
-message_parser: MessageParser = MessageParser()
 
 
 # step 2: message functionaltiy - when a message is received, send a response
@@ -46,7 +28,7 @@ async def send_message(message: Message, user: User) -> None:
     Returns:
         None
     """
-    response = await llm_manager.call_model(messages=user.chat_history, model="qwen3.8")  # Replace with your actual model name
+    response = await llm.call_model(messages=user.chat_history, model="qwen3.8")  # Replace with your actual model name
     reply: str = response.message.content
 
     # Save the bot's reply so the next message has the full conversation
@@ -70,12 +52,16 @@ async def on_message(message: Message) -> None:
         return
 
     # Parse the message using the message parser
-    parsed_message: dict = message_parser.parse(message)
+    parsed_message: dict = parse(message)
 
     # Get the sender from memory. get_user handles both cases:
     # - known user: returns them (loading their files the first time)
-    # - new user: creates them and writes their memory/<id>/ files
+    # - new user: creates them and writes their data/users/<id>/ files
     user: User = memory_manager.get_user(parsed_message["author"])
+
+    # Record their current username and any new display name (kept in
+    # profile.json, separate from chat history)
+    user.update_identity(parsed_message["username"], parsed_message["display_name"])
 
     # Update their chat history with the new message (saved to disk)
     user.add_chat([{"role": "user", "content": parsed_message["content"]}])
@@ -85,7 +71,7 @@ async def on_message(message: Message) -> None:
 
 
 def main() -> None:
-    client.run(token=TOKEN)
+    client.run(token=config.DISCORD_TOKEN)
 
 
 if __name__ == "__main__":
