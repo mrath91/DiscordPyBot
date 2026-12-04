@@ -1,4 +1,14 @@
 from typing import Final
+import sys
+from pathlib import Path
+
+# Make the project root importable so this file works both as
+# `python bot/main.py` (VS Code Run button) and `python -m bot.main`.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import llm.llm as llm
+# import mcp_server.main
+# import message_parser.main
 
 from dotenv import load_dotenv
 from discord import Intents, Client, Message
@@ -30,10 +40,11 @@ async def send_message(message: Message, user_message: str, context) -> None:
         None
     """
     # Here you would implement the logic to generate a response based on user_message and context
-    response = f"Received your message: {user_message}. Context: {context}"
+    # response = f"Received your message: {user_message}. Context: {context}"
+    response = llm.call_model(prompt=user_message, model="llama3.3")  # Replace with your actual model name
     
     # Send the response back to the user
-    await message.channel.send(response)
+    await message.channel.send(response.message["content"])
 
 
 # step 3: startup of bot
