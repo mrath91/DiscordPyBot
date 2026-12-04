@@ -6,8 +6,8 @@ from discordpybot import config
 
 # Once history grows past MAX, the memory agent folds the oldest messages into
 # the user's memory.md and removes them, keeping the most recent KEEP.
-MAX_CHAT_HISTORY_LENGTH = 10
-KEEP_RECENT_MESSAGES = 5
+MAX_CHAT_HISTORY_LENGTH = 40
+KEEP_RECENT_MESSAGES = 20
 
 
 class User:

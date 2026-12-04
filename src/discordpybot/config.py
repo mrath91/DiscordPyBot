@@ -18,4 +18,4 @@ USERS_DIR = DATA_DIR / "users"
 
 # Ollama model for each agent. Override in .env to try other models.
 CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.8")
-MEMORY_MODEL = os.getenv("MEMORY_MODEL", "llama3.3")
+MEMORY_MODEL = os.getenv("MEMORY_MODEL", "qwen3.8")
