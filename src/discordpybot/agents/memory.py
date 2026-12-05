@@ -1,6 +1,6 @@
 from discordpybot import config
 from discordpybot.agents.base import Agent, load_prompt
-from discordpybot.memory import Conversation, MemoryManager, User, format_transcript
+from discordpybot.memory import Conversation, Memory, User, format_transcript
 
 
 class MemoryAgent(Agent):
@@ -18,7 +18,7 @@ class MemoryAgent(Agent):
         # Channels currently being compacted, so a channel is never compacted twice at once
         self._in_progress: set[str] = set()
 
-    async def compact(self, convo: Conversation, manager: MemoryManager) -> None:
+    async def compact(self, convo: Conversation, manager: Memory) -> None:
         """
         If the channel's history is long enough, updates the memory of everyone
         who spoke in all but the most recent messages, then removes those
@@ -47,7 +47,7 @@ class MemoryAgent(Agent):
         finally:
             self._in_progress.discard(convo.channel_id)
 
-    async def update_memory(self, user: User, transcript: str, private: bool, manager: MemoryManager) -> None:
+    async def update_memory(self, user: User, transcript: str, private: bool, manager: Memory) -> None:
         """
         Folds a conversation transcript into one person's memory.md (or
         private.md if private is True). The transcript should come from

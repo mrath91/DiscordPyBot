@@ -6,7 +6,7 @@ from discord import Intents, Client, Message
 
 from discordpybot import config
 from discordpybot.agents import ChatAgent, MemoryAgent
-from discordpybot.memory import Conversation, MemoryManager, User
+from discordpybot.memory import Conversation, Memory, User
 from discordpybot.parser import parse
 
 
@@ -16,7 +16,7 @@ from discordpybot.parser import parse
 intents: Intents = Intents.default()
 intents.message_content = True
 client: Client = Client(intents=intents)
-memory_manager: MemoryManager = MemoryManager()
+memory_manager: Memory = Memory()
 chat_agent: ChatAgent = ChatAgent()
 memory_agent: MemoryAgent = MemoryAgent()
 
@@ -26,15 +26,6 @@ _background_tasks: set[asyncio.Task] = set()
 
 
 def should_respond(message: Message) -> bool:
-    """
-    Determines whether the bot should respond to the given message.
-
-    Args:
-        message (Message): The message to evaluate.
-
-    Returns:
-        bool: True if the bot should respond, False otherwise.
-    """
     # Ignore messages sent by the bot itself
     if message.author.bot:
         return False
@@ -141,3 +132,31 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    
+# Rework in progress below - this will replace main code when ready    
+class Bot(Client):
+    def init(self):
+        intents = Intents.default()
+        intents.message_content = True
+        super().init(intents=intents)
+
+    async def on_ready(self):
+        print(f"Connected as {self.user}")
+
+    async def on_message(self, message: Message) -> None:
+        # Ignore the bot's own messages
+        if message.author == self.user:
+            return
+            
+        await send_message(message)
+        
+    async def send_message(message: Message, convo: Conversation, user: User) -> None:
+        async with message.channel.typing():
+            reply: str = await chat_agent.reply(convo, speaker=user)
+
+        # Save the bot's reply so the next message has the full conversation
+        convo.add_bot_message(reply, reply_to=user)
+
+        # Send the response back to the user
+        await message.channel.send(reply)
+            

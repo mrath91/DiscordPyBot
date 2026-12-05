@@ -4,7 +4,7 @@ from discordpybot.memory.conversation import Conversation
 from discordpybot.memory.user import User
 
 
-class MemoryManager:
+class Memory:
     """
     Loads and caches people (User) and channels (Conversation). There is only
     ever one object per ID, so every part of the bot sees the same data.

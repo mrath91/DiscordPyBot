@@ -19,17 +19,12 @@ class User:
         user_memory: str = "",
         private_memory: str = "",
     ) -> None:
-        # Discord user ID
-        self.user = user
-        # Current Discord username (unique handle)
-        self.username = username
-        # Every display name / server nickname seen for this user, oldest first
-        self.aliases = aliases if aliases is not None else []
-        # Facts learned in server channels (memory.md). Used everywhere.
-        self.user_memory = user_memory
-        # Facts learned in DMs (private.md). Only used in DMs, so nothing said
-        # privately is brought up in a public channel.
-        self.private_memory = private_memory
+  
+        self.user = user # Discord ID number
+        self.username = username # Current name
+        self.aliases = aliases if aliases is not None else [] # All known names
+        self.user_memory = user_memory # Public memory
+        self.private_memory = private_memory # DM only memory
 
     @property
     def folder(self) -> Path:

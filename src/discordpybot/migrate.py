@@ -13,11 +13,11 @@ import json
 
 from discordpybot import config
 from discordpybot.agents import MemoryAgent
-from discordpybot.memory import MemoryManager, format_transcript
+from discordpybot.memory import Memory, format_transcript
 
 
 async def migrate() -> None:
-    manager = MemoryManager()
+    manager = Memory()
     agent = MemoryAgent()
     if not config.USERS_DIR.exists():
         print("No users to migrate.")
