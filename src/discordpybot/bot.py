@@ -6,7 +6,7 @@ from discord import Intents, Client, Message
 
 from discordpybot import config
 from discordpybot.agents import ChatAgent, MemoryAgent
-from discordpybot.memory import MemoryManager, User
+from discordpybot.memory import Conversation, MemoryManager, User
 from discordpybot.parser import parse
 
 
@@ -25,6 +25,35 @@ memory_agent: MemoryAgent = MemoryAgent()
 _background_tasks: set[asyncio.Task] = set()
 
 
+def should_respond(message: Message) -> bool:
+    """
+    Determines whether the bot should respond to the given message.
+
+    Args:
+        message (Message): The message to evaluate.
+
+    Returns:
+        bool: True if the bot should respond, False otherwise.
+    """
+    # Ignore messages sent by the bot itself
+    if message.author.bot:
+        return False
+
+    # Always respond in direct messages (DMs have no server, so guild is None)
+    if message.guild is None:
+        return True
+
+    # Respond if the bot is mentioned in the message
+    if client.user.mentioned_in(message):
+        return True
+
+    # Respond if the message is in a channel that is explicitly allowed in the configuration
+    if str(message.channel.id) in config.CHANNEL_IDS:
+        return True
+
+    return False
+
+
 def run_in_background(job: Coroutine) -> None:
     """Starts a job without waiting for it, printing any error it raises."""
     task = asyncio.create_task(job)
@@ -40,23 +69,25 @@ def _background_task_done(task: asyncio.Task) -> None:
 
 
 # step 2: message functionality - when a message is received, send a response
-async def send_message(message: Message, user: User) -> None:
+async def send_message(message: Message, convo: Conversation, user: User) -> None:
     """
-    Asks the chat agent for a reply to the user's conversation, saves the
-    reply to their chat history, and sends it to the channel.
+    Asks the chat agent for a reply to the conversation, saves the reply to
+    the channel's history, and sends it to the channel.
 
     Args:
         message (Message): The original message object from Discord.
-        user (User): The sender, whose chat history already ends with
-            their new message.
+        convo (Conversation): The channel or DM, whose history already ends
+            with the user's new message.
+        user (User): The person who sent the message.
 
     Returns:
         None
     """
-    reply: str = await chat_agent.reply(user)
+    async with message.channel.typing():
+        reply: str = await chat_agent.reply(convo, speaker=user)
 
     # Save the bot's reply so the next message has the full conversation
-    user.add_chat([{"role": "assistant", "content": reply}])
+    convo.add_bot_message(reply, reply_to=user)
 
     # Send the response back to the user
     await message.channel.send(reply)
@@ -71,35 +102,37 @@ async def on_ready() -> None:
 # step 4: message handling
 @client.event
 async def on_message(message: Message) -> None:
-    # Ignore messages sent by the bot itself
-    if message.author == client.user:
+    # Ignore messages the bot should not respond to
+    if not should_respond(message):
         return
 
     # Parse the message using the message parser
     parsed_message: dict = parse(message)
 
-    # Get the sender from memory. get_user handles both cases:
-    # - known user: returns them (loading their files the first time)
-    # - new user: creates them and writes their data/users/<id>/ files
+    # The sender (a person, data/users/<id>/) and the conversation they're in
+    # (a channel or DM, data/channels/<id>/). Both are created on first use.
     user: User = memory_manager.get_user(parsed_message["author"])
+    convo: Conversation = memory_manager.get_conversation(
+        parsed_message["channel_id"], is_dm=parsed_message["is_dm"]
+    )
 
-    # Handle one message per user at a time, so quick messages from the same
-    # person get replies in order, each seeing the previous ones.
-    async with memory_manager.lock(user.user):
-        # Record their current username and any new display name (kept in
-        # profile.json, separate from chat history)
+    # Handle one message per channel at a time, so replies happen in order
+    # and each one sees the messages before it.
+    async with memory_manager.channel_lock(convo.channel_id):
+        # Record their current username and any new display name (profile.json)
         user.update_identity(parsed_message["username"], parsed_message["display_name"])
 
-        # Update their chat history with the new message (saved to disk)
-        user.add_chat([{"role": "user", "content": parsed_message["content"]}])
+        # Add their message to the channel's history (saved to disk)
+        convo.add_user_message(user, parsed_message["content"])
 
-        # Generate and send a reply based on their memory and conversation
-        await send_message(message, user)
+        # Generate and send a reply based on the conversation and their memory
+        await send_message(message, convo, user)
 
-    # step 5: once history is long, fold the oldest messages into memory.md.
-    # Runs in the background so the next reply isn't delayed by it.
-    if user.needs_compaction:
-        run_in_background(memory_agent.compact(user))
+    # step 5: once the channel's history is long, fold the oldest messages into
+    # the memory of everyone who spoke in them (private.md for DMs, memory.md
+    # otherwise). Runs in the background so the next reply isn't delayed by it.
+    if convo.needs_compaction:
+        run_in_background(memory_agent.compact(convo, memory_manager))
 
 
 def main() -> None:

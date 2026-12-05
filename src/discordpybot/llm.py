@@ -18,5 +18,5 @@ async def call_model(messages: list[dict], model: str) -> ChatResponse:
         ChatResponse: The response from the model. The reply text is
             response.message.content.
     """
-    response = await client.chat(model=model, messages=messages)
+    response = await client.chat(model=model, messages=messages, think=False, options={"num_gpu": 99, "num_ctx": 16384})
     return response
