@@ -19,12 +19,12 @@ CHANNELS_DIR = DATA_DIR / "channels"  # per channel or DM: recent conversation
 
 # Once a channel's history grows past MAX messages, the memory agent folds the
 # oldest into the participants' memory and removes them, keeping the most recent KEEP.
-MAX_CHAT_HISTORY_LENGTH = int(os.getenv("MAX_CHAT_HISTORY_LENGTH", "40"))
-KEEP_RECENT_MESSAGES = int(os.getenv("KEEP_RECENT_MESSAGES", "20"))
+MAX_CHAT_HISTORY_LENGTH = int(os.getenv("MAX_CHAT_HISTORY_LENGTH", "20"))
+KEEP_RECENT_MESSAGES = int(os.getenv("KEEP_RECENT_MESSAGES", "10"))
 
 # Ollama model for each agent. Override in .env to try other models.
-CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.8")
-MEMORY_MODEL = os.getenv("MEMORY_MODEL", "qwen3.8")
+CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.5")
+MEMORY_MODEL = os.getenv("MEMORY_MODEL", "qwen3.5")
 
 # Server channels the bot responds in. In .env, a comma-separated list of IDs
 # with no brackets or quotes, e.g. CHANNEL_IDS=1324845657424396440,987654321

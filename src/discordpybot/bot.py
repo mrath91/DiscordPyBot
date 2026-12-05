@@ -83,7 +83,8 @@ async def send_message(message: Message, convo: Conversation, user: User) -> Non
     Returns:
         None
     """
-    reply: str = await chat_agent.reply(convo, speaker=user)
+    async with message.channel.typing():
+        reply: str = await chat_agent.reply(convo, speaker=user)
 
     # Save the bot's reply so the next message has the full conversation
     convo.add_bot_message(reply, reply_to=user)
