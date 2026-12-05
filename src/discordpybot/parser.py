@@ -11,13 +11,15 @@ def parse(message: Message) -> dict:
     Returns:
         dict: A dictionary containing the parsed message components.
     """
-
     parsed_message = {
-        "content": message.content,
+        # clean_content turns raw mentions like <@1234> into readable @Name
+        "content": message.clean_content,
         "username": str(message.author.name),             # unique handle
         "display_name": str(message.author.display_name), # name shown in chat (server nickname if set)
         "author": str(message.author.id),
         "channel": message.channel,
+        "channel_id": str(message.channel.id),
+        "is_dm": message.guild is None,                   # DMs have no server
         "timestamp": message.created_at,
     }
 
