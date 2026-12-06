@@ -27,9 +27,9 @@ class MemoryService:
     so this can be tested with a fake LLM and a few Msg objects.
     """
 
-    def __init__(self, memory_llm: LLMService, prompt: str) -> None:
+    def __init__(self, memory_llm: LLMService, memory_prompt: str) -> None:
         self.memory_llm = memory_llm
-        self.prompt = prompt    # instructions for the memory model (prompts/memory_management.md)
+        self.prompt = memory_prompt    # instructions for the memory model (prompts/memory_management.md)
 
     async def update_memory(self, user: User, messages: list[Msg], private: bool) -> str:
         """

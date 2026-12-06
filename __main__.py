@@ -30,7 +30,7 @@ def main() -> None:
     # rather than the bot running with no instructions
     memory = MemoryService(
         memory_llm,
-        prompt=(config.PROMPT_DIR / "memory_management.md").read_text(encoding="utf-8"),
+        memory_prompt=(config.PROMPT_DIR / "memory_management.md").read_text(encoding="utf-8"),
     )
     service = MessageService(
         files,
