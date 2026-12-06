@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import traceback
+from collections.abc import Awaitable, Callable, Coroutine
 
 from discord import Message
 
@@ -10,6 +11,8 @@ from models.msg import Msg
 from models.user import User
 from services.file_service import FileService
 from services.llm_service import LLMService
+from services.memory_service import MemoryService
+from services.transcript import format_transcript
 
 # A function that posts text to the channel and returns the sent message,
 # e.g. message.channel.send. The bot passes it in, so this service never
@@ -41,15 +44,19 @@ def to_msg(message: Message, reply_to: Msg | None = None) -> Msg:
     )
 
 
-def to_chat_message(msg: Msg) -> dict:
+def strip_speaker_prefix(reply: str, names: set[str]) -> str:
     """
-    Converts a Msg into the {"role", "content"} form chat models expect.
-    People's messages are prefixed with their name, so in a channel with
-    several people the model can tell who said what.
+    Removes a "Name:", "Bot:" or "Bot (to Name):" the model sometimes starts
+    its reply with, copying the transcript format. Only names from the
+    conversation count, so a reply like "Note: ..." or a link is left alone.
     """
-    if msg.from_bot:
-        return {"role": "assistant", "content": msg.content}
-    return {"role": "user", "content": f"{msg.author_name}: {msg.content}"}
+    reply = reply.strip()
+    speaker, colon, rest = reply.partition(":")
+    speaker = speaker.strip()
+    is_speaker = speaker in names or speaker == "Bot" or (
+        speaker.startswith("Bot (to ") and speaker.endswith(")")
+    )
+    return rest.strip() if colon and is_speaker else reply
 
 
 # --- The service -------------------------------------------------------------
@@ -69,19 +76,36 @@ class MessageService:
         self,
         files: FileService,
         chat_llm: LLMService,
+        chat_prompt: str,
+        memory: MemoryService,
         max_history: int = 8,
         compact_count: int = 4,
     ) -> None:
+        if not 0 < compact_count <= max_history:
+            raise ValueError(
+                f"compact_count ({compact_count}) must be between 1 and max_history ({max_history})"
+            )
         self.files = files
         self.chat_llm = chat_llm
-        self.max_history = max_history
-        self.compact_count = compact_count
+        self.chat_prompt = chat_prompt      # instructions for the chat model (prompts/general_chat.md)
+        self.memory = memory
+        self.max_history = max_history          # compact once a channel has more messages than this
+        self.compact_count = compact_count      # how many of the oldest messages to compact at once
         # Everything saved so far, so history and memory survive a restart
         self.users: dict[str, User] = files.load_users()
         self.channels: dict[str, Channel] = files.load_channels()
         # One lock per channel, so messages in a channel are handled one at a
         # time, in order, while different channels don't wait on each other.
         self._locks: dict[str, asyncio.Lock] = {}
+        # One lock per user, so two channels can't update the same person's
+        # memory at once (each would start from the old memory, and the
+        # second save would wipe out the first).
+        self._user_locks: dict[str, asyncio.Lock] = {}
+        # Channels being compacted right now, so a channel is never compacted twice at once
+        self._compacting: set[str] = set()
+        # Compactions running in the background. asyncio only keeps weak
+        # references to tasks, so they're held here until they finish.
+        self._background_tasks: set[asyncio.Task] = set()
 
     # --- Looking up channels and users ---------------------------------------
 
@@ -115,6 +139,11 @@ class MessageService:
             self._locks[channel_id] = asyncio.Lock()
         return self._locks[channel_id]
 
+    def _user_lock_for(self, user_id: str) -> asyncio.Lock:
+        if user_id not in self._user_locks:
+            self._user_locks[user_id] = asyncio.Lock()
+        return self._user_locks[user_id]
+
     # --- Handling a message --------------------------------------------------
 
     async def handle(self, message: Message, send: Send) -> None:
@@ -147,23 +176,106 @@ class MessageService:
                 # Inside the lock, so the file always ends with the newest state.
                 self.files.save_channel(channel)
 
-        # Compact: fold old history into users' memory (not built yet).
-        # It goes here, after the lock is released, so the next reply isn't held up.
+        # Compact: once the history is too long, fold the oldest messages into
+        # the memory of the people who wrote them. In the background, after
+        # the lock is released: the bot shows "typing" until handle() returns,
+        # and the next message in this channel shouldn't wait for it either.
+        if (
+            len(channel.chat_history) > self.max_history
+            and channel.channel_id not in self._compacting
+        ):
+            # Marked here, not inside the task, so a message arriving before
+            # the task starts can't start a second compaction of this channel
+            self._compacting.add(channel.channel_id)
+            self._run_in_background(self.compact_channel(channel))
 
     async def generate_reply(self, channel: Channel, user: User) -> str:
         """
         The bot's reply to the latest message in the channel, from the chat
         model, given the recent history and what it remembers about the user.
+
+        The model gets its instructions plus the memory as the system message,
+        and the history as one transcript (the format the prompt describes),
+        which keeps it clear who said what in a busy channel.
         """
-        messages: list[dict] = []
+        instructions = self.chat_prompt
 
         # Private memory comes from DMs, so it's only used in DMs
         memory = user.get_memory(private=channel.is_dm)
         if memory:
-            messages.append({
-                "role": "system",
-                "content": f"What you remember about {user.name}:\n{memory}",
-            })
+            instructions += f"\n\n# What you remember about {user.name}\n{memory}"
 
-        messages += [to_chat_message(msg) for msg in channel.recent(self.max_history)]
-        return await self.chat_llm.chat(messages)
+        # The newest message is shown on its own and named as the one to
+        # answer; otherwise the model may answer an earlier message again.
+        *earlier, latest = channel.recent(self.max_history)
+        request = ""
+        if earlier:
+            request += f"Conversation so far:\n{format_transcript(earlier)}\n\n"
+        request += (
+            f"Latest message, from {latest.author_name}:\n{latest.content}\n\n"
+            f"Write your reply to {latest.author_name}."
+        )
+
+        reply = await self.chat_llm.chat([
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": request},
+        ])
+        names = {msg.author_name for msg in earlier + [latest] if not msg.from_bot}
+        return strip_speaker_prefix(reply, names)
+
+    # --- Compacting history into memory ---------------------------------------
+
+    async def compact_channel(self, channel: Channel) -> None:
+        """
+        Folds the channel's oldest compact_count messages into the memory of
+        each person who wrote one (private memory for DMs, public otherwise),
+        then removes those messages from the history.
+
+        Nothing is removed until the new memory is saved: if summarizing
+        fails, the history is untouched and compaction simply runs again
+        after the next message.
+        """
+        try:
+            # 1. Copy the oldest messages. The history isn't changed yet, and new
+            #    messages only ever go on the end, so these stay at the front.
+            batch = channel.chat_history[: self.compact_count]
+            private = channel.is_dm
+
+            # Everyone (not the bot) who wrote a message in the batch
+            author_ids = {msg.author_id for msg in batch if not msg.from_bot}
+            people = [self.users[uid] for uid in author_ids if uid in self.users]
+
+            # 2. Summarize for each person at once, each saved as soon as it's done
+            await asyncio.gather(
+                *(self._update_memory(user, batch, private) for user in people)
+            )
+
+            # 3. Only now remove the batch, and save the shorter history
+            async with self._lock_for(channel.channel_id):
+                channel.remove_messages(len(batch))
+                self.files.save_channel(channel)
+        finally:
+            self._compacting.discard(channel.channel_id)
+
+    async def _update_memory(self, user: User, batch: list[Msg], private: bool) -> None:
+        """Summarizes the batch into the user's memory and saves it."""
+        # Held across the model call, so the memory it starts from is still
+        # current when the result is saved
+        async with self._user_lock_for(user.user_id):
+            new_memory = await self.memory.update_memory(user, batch, private)
+            user.set_memory(new_memory, private=private)
+            self.files.save_user(user)
+
+    # --- Background jobs -----------------------------------------------------
+
+    def _run_in_background(self, job: Coroutine) -> None:
+        """Starts a job without waiting for it; any error it raises is printed."""
+        task = asyncio.create_task(job)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_task_done)
+
+    def _background_task_done(self, task: asyncio.Task) -> None:
+        self._background_tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            print("Background task failed:")
+            traceback.print_exception(task.exception())

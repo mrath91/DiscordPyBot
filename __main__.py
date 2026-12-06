@@ -9,6 +9,7 @@ import config
 from bot import Bot
 from services.file_service import FileService
 from services.llm_service import LLMService
+from services.memory_service import MemoryService
 from services.message_service import MessageService
 
 
@@ -20,11 +21,24 @@ def main() -> None:
         # TEMPERATURE, plus anything extra in LLM_OPTIONS (which wins if both set it)
         options={"temperature": config.TEMPERATURE, **config.LLM_OPTIONS},
     )
+    memory_llm = LLMService(
+        model=config.COMPACTION_MODEL,
+        think=config.THINK,
+        options={"temperature": config.COMPACTION_TEMPERATURE},
+    )
+    # read_text fails right away if the prompt file is missing,
+    # rather than the bot running with no instructions
+    memory = MemoryService(
+        memory_llm,
+        prompt=(config.PROMPT_DIR / "memory_management.md").read_text(encoding="utf-8"),
+    )
     service = MessageService(
         files,
         chat_llm,
-        max_history=config.MAX_MESSAGE_HISTORY,
-        compact_count=config.COMPACT_MESSAGE_HISTORY,
+        chat_prompt=(config.PROMPT_DIR / "general_chat.md").read_text(encoding="utf-8"),
+        memory=memory,
+        max_history=config.MAX_MESSAGE_LENGTH,
+        compact_count=config.COMPACT_MESSAGE_LENGTH,
     )
     bot = Bot(handler=service.handle, channel_ids=config.CHANNEL_IDS)
     # run() starts the event loop, sets up logging, and stops cleanly on Ctrl+C

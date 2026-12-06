@@ -22,6 +22,7 @@ class LLMService:
         think: bool = False,
         options: dict | None = None,
     ) -> None:
+        
         self.model = model
         # Async, so the bot keeps handling other channels while the model works.
         # Defaults to Ollama on this machine (http://localhost:11434).

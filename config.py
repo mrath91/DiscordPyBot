@@ -34,13 +34,18 @@ CHANNEL_DATA_DIR: Path = DATA_DIR / "channels"  # data/channels/<channel id>.jso
 
 
 # Maximum number of messages to keep in memory for each channel
-MAX_MESSAGE_HISTORY = 8
+MAX_MESSAGE_LENGTH: int = 8
 # Number of messages to compact when maximum is met
-COMPACT_MESSAGE_HISTORY = 4
+COMPACT_MESSAGE_LENGTH: int = 4
 
 # LLM configuration
 COMPACTION_MODEL = "qwen3.8:latest"
 CHAT_MODEL = "qwen3.8:latest"
 THINK = False
 TEMPERATURE = 0.7
+# Lower for the memory model, so summaries stick to what was actually said
+COMPACTION_TEMPERATURE = 0.2
 LLM_OPTIONS: dict = {}
+
+# The models' instructions, one markdown file each
+PROMPT_DIR: Path = PROJECT_DIR / "prompts"

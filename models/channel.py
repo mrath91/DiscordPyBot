@@ -48,9 +48,9 @@ class Channel:
         self.chat_history.clear()
 
     def remove_messages(self, count: int) -> None:
-        """Removes the first `count` messages from the history."""
+        """Removes the first (oldest) `count` messages from the history."""
         if count > 0:
-            del self.chat_history[:count-1]
+            del self.chat_history[:count]
 
     # --- Saving and loading --------------------------------------------------
 
