@@ -11,6 +11,8 @@ dependencies = [
     "discord.py",
     "python-dotenv",
     "ollama",
+    "mcp",
+    "yfinance",
 ]
 
 [tool.setuptools]
@@ -18,4 +20,4 @@ dependencies = [
 # Add new top-level files to py-modules, and new folders to packages.
 # Start the bot from the project folder with: python .
 py-modules = ["bot", "config"]
-packages = ["models", "services"]
+packages = ["models", "services", "mcp_server"]

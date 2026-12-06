@@ -5,21 +5,36 @@ This is the only file that knows about every part. It builds each one and
 connects them; the parts themselves never create each other.
 """
 
+import asyncio
+
+import discord
+
 import config
 from bot import Bot
 from services.file_service import FileService
 from services.llm_service import LLMService
 from services.memory_service import MemoryService
+from services.mcp_service import MCPService
 from services.message_service import MessageService
 
 
-def main() -> None:
+async def run() -> None:
+    # Start the stock MCP server as a subprocess. It stays up while the bot
+    # runs and is shut down when this block exits (including on Ctrl+C).
+    async with MCPService("mcp_server.stock_tools", cwd=config.PROJECT_DIR) as tools:
+        print(f"MCP tools: {', '.join(t.name for t in tools.tools)}")
+        await run_bot(tools)
+
+
+async def run_bot(tools: MCPService) -> None:
     files = FileService(config.USER_DATA_DIR, config.CHANNEL_DATA_DIR)
     chat_llm = LLMService(
         model=config.CHAT_MODEL,
         think=config.THINK,
         # TEMPERATURE, plus anything extra in LLM_OPTIONS (which wins if both set it)
         options={"temperature": config.TEMPERATURE, **config.LLM_OPTIONS},
+        # Only the chat model gets tools: the memory model just summarizes
+        tools=tools,
     )
     memory_llm = LLMService(
         model=config.COMPACTION_MODEL,
@@ -41,8 +56,19 @@ def main() -> None:
         compact_count=config.COMPACT_MESSAGE_LENGTH,
     )
     bot = Bot(handler=service.handle, channel_ids=config.CHANNEL_IDS)
-    # run() starts the event loop, sets up logging, and stops cleanly on Ctrl+C
-    bot.run(config.DISCORD_TOKEN)
+    # "async with" closes the Discord connection cleanly when the bot stops
+    async with bot:
+        await bot.start(config.DISCORD_TOKEN)
+
+
+def main() -> None:
+    # bot.run() used to set up logging and the event loop; with the MCP server
+    # to start first, both are done here instead
+    discord.utils.setup_logging()
+    try:
+        asyncio.run(run())
+    except KeyboardInterrupt:
+        pass    # Ctrl+C: everything has already been shut down by the async withs
 
 
 if __name__ == "__main__":
