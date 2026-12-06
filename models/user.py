@@ -1,4 +1,7 @@
 from __future__ import annotations
+import json
+import os
+from pathlib import Path
 
 
 class User:
@@ -123,3 +126,17 @@ class User:
             public_memory=public_memory,
             private_memory=private_memory,
         )
+
+    @classmethod
+    def save(cls, user: User, profile_path: str, memory_path: str, private_memory_path: str) -> None:
+        profile_dir = Path(profile_path).parent
+        profile_dir.mkdir(parents=True, exist_ok=True)
+
+        with open(profile_path, "w", encoding="utf-8") as f:
+            json.dump(user.to_dict(), f, ensure_ascii=False, indent=4)
+
+        with open(memory_path, "w", encoding="utf-8") as f:
+            f.write(user.public_memory)
+
+        with open(private_memory_path, "w", encoding="utf-8") as f:
+            f.write(user.private_memory)

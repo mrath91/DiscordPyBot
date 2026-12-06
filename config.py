@@ -1,11 +1,16 @@
 """Settings, read once from the environment (and from .env, if present)."""
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 
+# The folder this file is in. Paths below are taken from here, not from
+# wherever the bot was started, so it always finds the same files.
+PROJECT_DIR: Path = Path(__file__).resolve().parent
+
 # Copies the values in .env into the environment. Values already set in the
 # real environment win, so a deployed bot can be configured without a .env file.
-load_dotenv()
+load_dotenv(PROJECT_DIR / ".env")
 
 # The bot's login token. os.environ[...] fails right away if it's missing,
 # rather than with a confusing login error later.
@@ -19,3 +24,10 @@ CHANNEL_IDS: set[str] = {
     for channel_id in os.environ.get("CHANNEL_IDS", "").split(",")
     if channel_id.strip()
 }
+
+# Where saved users and channels live, relative to the project folder.
+# The default, data/, is in .gitignore: people's chats and memory must
+# never be committed.
+DATA_DIR: Path = PROJECT_DIR / os.environ.get("DATA_DIR", "data")
+USER_DATA_DIR: Path = DATA_DIR / "users"        # data/users/<user id>/
+CHANNEL_DATA_DIR: Path = DATA_DIR / "channels"  # data/channels/<channel id>.json
