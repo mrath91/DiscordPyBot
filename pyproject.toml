@@ -13,13 +13,9 @@ dependencies = [
     "ollama",
 ]
 
-[project.scripts]
-# After `pip install -e .`, run the bot with just: discordpybot
-discordpybot = "discordpybot.bot:main"
-
-[tool.setuptools.packages.find]
-where = ["src"]
-
-[tool.setuptools.package-data]
-# Ship the agents' system prompts with the package
-discordpybot = ["prompts/*.md"]
+[tool.setuptools]
+# Flat layout: modules and packages sit at the project root.
+# Add new top-level files to py-modules, and new folders to packages.
+# Start the bot from the project folder with: python .
+py-modules = ["bot", "config"]
+packages = ["models", "services"]
