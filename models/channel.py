@@ -1,5 +1,4 @@
 from __future__ import annotations
-import json
 
 from models.msg import Msg
 
@@ -8,7 +7,7 @@ class Channel:
     """
     A server channel or a DM, and the messages sent in it.
 
-    This class only holds data. Loading and saving is done by the store.
+    This class only holds data. Reading and writing files is done by FileService.
     """
 
     def __init__(
@@ -71,16 +70,3 @@ class Channel:
             is_dm=data.get("is_dm", False),
             chat_history=[Msg.from_dict(m) for m in data.get("chat_history", [])],
         )
-
-    @classmethod
-    def save(cls, channel: Channel, path: str) -> None:
-        """Saves a Channel to a JSON file at the given path."""
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(channel.to_dict(), f, ensure_ascii=False, indent=4)
-
-    @classmethod
-    def load(cls, path: str) -> Channel:
-        """Loads a Channel from a JSON file at the given path."""
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return cls.from_dict(data)

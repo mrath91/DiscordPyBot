@@ -1,7 +1,4 @@
 from __future__ import annotations
-import json
-import os
-from pathlib import Path
 
 
 class User:
@@ -12,7 +9,7 @@ class User:
     private.md. Public memory comes from server channels and can be used
     anywhere; private memory comes from DMs and is only used in DMs.
 
-    This class only holds data. Loading and saving is done by the store.
+    This class only holds data. Reading and writing files is done by FileService.
     """
 
     def __init__(
@@ -92,7 +89,7 @@ class User:
     def to_dict(self) -> dict:
         """
         The profile as a JSON-ready dict (profile.json). Memory is left out:
-        the store saves it to memory.md and private.md, so it stays easy to
+        FileService saves it to memory.md and private.md, so it stays easy to
         read and edit by hand.
         """
         return {
@@ -126,17 +123,3 @@ class User:
             public_memory=public_memory,
             private_memory=private_memory,
         )
-
-    @classmethod
-    def save(cls, user: User, profile_path: str, memory_path: str, private_memory_path: str) -> None:
-        profile_dir = Path(profile_path).parent
-        profile_dir.mkdir(parents=True, exist_ok=True)
-
-        with open(profile_path, "w", encoding="utf-8") as f:
-            json.dump(user.to_dict(), f, ensure_ascii=False, indent=4)
-
-        with open(memory_path, "w", encoding="utf-8") as f:
-            f.write(user.public_memory)
-
-        with open(private_memory_path, "w", encoding="utf-8") as f:
-            f.write(user.private_memory)

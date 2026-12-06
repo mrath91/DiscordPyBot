@@ -31,3 +31,16 @@ CHANNEL_IDS: set[str] = {
 DATA_DIR: Path = PROJECT_DIR / os.environ.get("DATA_DIR", "data")
 USER_DATA_DIR: Path = DATA_DIR / "users"        # data/users/<user id>/
 CHANNEL_DATA_DIR: Path = DATA_DIR / "channels"  # data/channels/<channel id>.json
+
+
+# Maximum number of messages to keep in memory for each channel
+MAX_MESSAGE_HISTORY = 8
+# Number of messages to compact when maximum is met
+COMPACT_MESSAGE_HISTORY = 4
+
+# LLM configuration
+COMPACTION_MODEL = "qwen3.8:latest"
+CHAT_MODEL = "qwen3.8:latest"
+THINK = False
+TEMPERATURE = 0.7
+LLM_OPTIONS: dict = {}
