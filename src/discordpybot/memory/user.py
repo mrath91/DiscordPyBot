@@ -8,7 +8,7 @@ from discordpybot.memory.storage import write_atomic
 class User:
     """
     A person: who they are and what the bot remembers about them. Their recent
-    conversations live in Conversation, one per channel or DM.
+    conversations live in Channel, one per channel or DM.
     """
 
     def __init__(

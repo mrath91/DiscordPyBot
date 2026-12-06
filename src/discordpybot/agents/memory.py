@@ -1,6 +1,6 @@
 from discordpybot import config
 from discordpybot.agents.base import Agent, load_prompt
-from discordpybot.memory import Conversation, Memory, User, format_transcript
+from discordpybot.memory import Channel, Memory, User, format_transcript
 
 
 class MemoryAgent(Agent):
@@ -18,19 +18,19 @@ class MemoryAgent(Agent):
         # Channels currently being compacted, so a channel is never compacted twice at once
         self._in_progress: set[str] = set()
 
-    async def compact(self, convo: Conversation, manager: Memory) -> None:
+    async def compact(self, channel: Channel, manager: Memory) -> None:
         """
         If the channel's history is long enough, updates the memory of everyone
         who spoke in all but the most recent messages, then removes those
         messages. Messages are only removed once every update has succeeded, so
         a model failure loses nothing; it is retried after the next message.
         """
-        if convo.channel_id in self._in_progress or not convo.needs_compaction:
+        if channel.channel_id in self._in_progress or not channel.needs_compaction:
             return
-        self._in_progress.add(convo.channel_id)
+        self._in_progress.add(channel.channel_id)
         try:
-            count = len(convo.history) - config.KEEP_RECENT_MESSAGES
-            old_messages = convo.history[:count]
+            count = len(channel.history) - config.KEEP_RECENT_MESSAGES
+            old_messages = channel.history[:count]
 
             # Everyone who spoke in these messages, in order of first appearance
             author_ids = dict.fromkeys(m["author_id"] for m in old_messages if m["role"] == "user")
@@ -38,14 +38,14 @@ class MemoryAgent(Agent):
                 user = manager.get_user(author_id)
                 # Each person gets the transcript with their own lines marked
                 transcript = format_transcript(old_messages, focus_id=author_id)
-                await self.update_memory(user, transcript, private=convo.is_dm, manager=manager)
+                await self.update_memory(user, transcript, private=channel.is_dm, manager=manager)
 
             # Only this agent removes messages, and new ones are only added at
             # the end, so the first `count` messages are still the ones we read.
-            del convo.history[:count]
-            convo.save()
+            del channel.history[:count]
+            channel.save()
         finally:
-            self._in_progress.discard(convo.channel_id)
+            self._in_progress.discard(channel.channel_id)
 
     async def update_memory(self, user: User, transcript: str, private: bool, manager: Memory) -> None:
         """

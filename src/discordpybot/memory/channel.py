@@ -6,7 +6,7 @@ from discordpybot.memory.storage import write_atomic
 from discordpybot.memory.user import User
 
 
-class Conversation:
+class Channel:
     """
     The recent messages in one channel or DM, from everyone in it. A DM is
     just a channel with two people in it, so both work the same way.

@@ -2,7 +2,7 @@ import re
 
 from discordpybot import config
 from discordpybot.agents.base import Agent, load_prompt
-from discordpybot.memory import Conversation, User, format_transcript
+from discordpybot.memory import Channel, User, format_transcript
 
 # The transcript shows the bot's lines as "Bot (to Name): ...", and models
 # sometimes copy that onto their reply. Strip it if they do.
@@ -15,20 +15,20 @@ class ChatAgent(Agent):
     def __init__(self) -> None:
         super().__init__(model=config.CHAT_MODEL, system_prompt=load_prompt("chat"))
 
-    async def reply(self, convo: Conversation, speaker: User) -> str:
+    async def reply(self, channel: Channel, speaker: User) -> str:
         """
         Returns a reply to the conversation, which ends with the speaker's new
         message. Only the speaker's memory is included: that keeps the prompt
         small and avoids bringing up facts about people not in the exchange.
         """
         reply = await self.run(
-            [{"role": "user", "content": self._request(convo, speaker)}],
-            context=self._context(convo, speaker),
+            [{"role": "user", "content": self._request(channel, speaker)}],
+            context=self._context(channel, speaker),
         )
         return _BOT_PREFIX.sub("", reply, count=1)
 
     @staticmethod
-    def _request(convo: Conversation, speaker: User) -> str:
+    def _request(channel: Channel, speaker: User) -> str:
         """
         The whole conversation as one message: earlier messages as a labelled
         transcript, then the latest message and who sent it. Sending each
@@ -37,7 +37,7 @@ class ChatAgent(Agent):
         """
         # If compaction is behind (e.g. the memory model failed), still send
         # the model a bounded amount of history.
-        recent = convo.history[-config.MAX_CHAT_HISTORY_LENGTH:]
+        recent = channel.history[-config.MAX_CHAT_HISTORY_LENGTH:]
         earlier, latest = recent[:-1], recent[-1]
         name = latest["name"]
 
@@ -56,8 +56,8 @@ class ChatAgent(Agent):
         return "\n\n".join(parts)
 
     @staticmethod
-    def _context(convo: Conversation, speaker: User) -> str:
-        if convo.is_dm:
+    def _context(channel: Channel, speaker: User) -> str:
+        if channel.is_dm:
             lines = [f"This is a private direct message conversation with {speaker.display_name}."]
         else:
             lines = [
@@ -76,7 +76,7 @@ class ChatAgent(Agent):
                 f"(about them only, not other people in the channel):\n{speaker.user_memory.strip()}"
             )
         # private.md is only used in DMs, so nothing said privately comes up in public
-        if convo.is_dm and speaker.private_memory.strip():
+        if channel.is_dm and speaker.private_memory.strip():
             lines.append(
                 f"\nWhat {speaker.display_name} has told you in private DMs "
                 f"(never mention these in server channels):\n{speaker.private_memory.strip()}"

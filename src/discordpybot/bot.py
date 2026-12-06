@@ -6,7 +6,7 @@ from discord import Intents, Client, Message
 
 from discordpybot import config
 from discordpybot.agents import ChatAgent, MemoryAgent
-from discordpybot.memory import Conversation, Memory, User
+from discordpybot.memory import Channel, Memory, User
 from discordpybot.parser import parse
 
 
@@ -60,14 +60,14 @@ def _background_task_done(task: asyncio.Task) -> None:
 
 
 # step 2: message functionality - when a message is received, send a response
-async def send_message(message: Message, convo: Conversation, user: User) -> None:
+async def send_message(message: Message, channel: Channel, user: User) -> None:
     """
     Asks the chat agent for a reply to the conversation, saves the reply to
     the channel's history, and sends it to the channel.
 
     Args:
         message (Message): The original message object from Discord.
-        convo (Conversation): The channel or DM, whose history already ends
+        channel (Channel): The channel or DM, whose history already ends
             with the user's new message.
         user (User): The person who sent the message.
 
@@ -75,10 +75,10 @@ async def send_message(message: Message, convo: Conversation, user: User) -> Non
         None
     """
     async with message.channel.typing():
-        reply: str = await chat_agent.reply(convo, speaker=user)
+        reply: str = await chat_agent.reply(channel, speaker=user)
 
     # Save the bot's reply so the next message has the full conversation
-    convo.add_bot_message(reply, reply_to=user)
+    channel.add_bot_message(reply, reply_to=user)
 
     # Send the response back to the user
     await message.channel.send(reply)
@@ -103,27 +103,27 @@ async def on_message(message: Message) -> None:
     # The sender (a person, data/users/<id>/) and the conversation they're in
     # (a channel or DM, data/channels/<id>/). Both are created on first use.
     user: User = memory_manager.get_user(parsed_message["author"])
-    convo: Conversation = memory_manager.get_conversation(
+    channel: Channel = memory_manager.get_channel(
         parsed_message["channel_id"], is_dm=parsed_message["is_dm"]
     )
 
     # Handle one message per channel at a time, so replies happen in order
     # and each one sees the messages before it.
-    async with memory_manager.channel_lock(convo.channel_id):
+    async with memory_manager.channel_lock(channel.channel_id):
         # Record their current username and any new display name (profile.json)
         user.update_identity(parsed_message["username"], parsed_message["display_name"])
 
         # Add their message to the channel's history (saved to disk)
-        convo.add_user_message(user, parsed_message["content"])
+        channel.add_user_message(user, parsed_message["content"])
 
         # Generate and send a reply based on the conversation and their memory
-        await send_message(message, convo, user)
+        await send_message(message, channel, user)
 
     # step 5: once the channel's history is long, fold the oldest messages into
     # the memory of everyone who spoke in them (private.md for DMs, memory.md
     # otherwise). Runs in the background so the next reply isn't delayed by it.
-    if convo.needs_compaction:
-        run_in_background(memory_agent.compact(convo, memory_manager))
+    if channel.needs_compaction:
+        run_in_background(memory_agent.compact(channel, memory_manager))
 
 
 def main() -> None:
@@ -150,12 +150,12 @@ class Bot(Client):
             
         await send_message(message)
         
-    async def send_message(message: Message, convo: Conversation, user: User) -> None:
+    async def send_message(message: Message, channel: Channel, user: User) -> None:
         async with message.channel.typing():
-            reply: str = await chat_agent.reply(convo, speaker=user)
+            reply: str = await chat_agent.reply(channel, speaker=user)
 
         # Save the bot's reply so the next message has the full conversation
-        convo.add_bot_message(reply, reply_to=user)
+        channel.add_bot_message(reply, reply_to=user)
 
         # Send the response back to the user
         await message.channel.send(reply)

@@ -1,12 +1,12 @@
 import asyncio
 
-from discordpybot.memory.conversation import Conversation
+from discordpybot.memory.channel import Channel
 from discordpybot.memory.user import User
 
 
 class Memory:
     """
-    Loads and caches people (User) and channels (Conversation). There is only
+    Loads and caches people (User) and channels (Channel). There is only
     ever one object per ID, so every part of the bot sees the same data.
     """
 
@@ -14,7 +14,7 @@ class Memory:
         # People loaded so far, keyed by Discord user ID
         self.users: dict[str, User] = {}
         # Channels and DMs loaded so far, keyed by Discord channel ID
-        self.conversations: dict[str, Conversation] = {}
+        self.channels: dict[str, Channel] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
     def get_user(self, user: str) -> User:
@@ -31,13 +31,13 @@ class Memory:
             self.users[user] = new_user
         return self.users[user]
 
-    def get_conversation(self, channel_id: str, is_dm: bool) -> Conversation:
-        """Returns the Conversation for this channel or DM, loading it from disk the first time."""
-        if channel_id not in self.conversations:
-            convo = Conversation(channel_id, is_dm)
-            convo.load()
-            self.conversations[channel_id] = convo
-        return self.conversations[channel_id]
+    def get_channel(self, channel_id: str, is_dm: bool) -> Channel:
+        """Returns the Channel for this channel or DM, loading it from disk the first time."""
+        if channel_id not in self.channels:
+            channel = Channel(channel_id, is_dm)
+            channel.load()
+            self.channels[channel_id] = channel
+        return self.channels[channel_id]
 
     def channel_lock(self, channel_id: str) -> asyncio.Lock:
         """
