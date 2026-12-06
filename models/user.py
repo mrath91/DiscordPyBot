@@ -21,6 +21,7 @@ class User:
         public_memory: str = "",
         private_memory: str = "",
     ) -> None:
+        
         self.user_id = user_id              # Discord user ID
         self.username = username            # Unique Discord handle, e.g. "miles_a"
         self.display_name = display_name    # Name shown in chat right now

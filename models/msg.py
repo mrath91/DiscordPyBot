@@ -1,11 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    # Only for type hints: models never need discord at runtime
-    import discord
 
 
 class Msg:
@@ -21,18 +16,19 @@ class Msg:
         author_id: str | None,
         author_name: str,
         content: str,
+        from_bot: bool = False,
         reply_to_id: str | None = None,
         reply_to_name: str | None = None,
         discord_id: str | None = None,
         sent_at: datetime | None = None,
     ) -> None:
-        
-        self.author_id = author_id          # Discord user ID, or None if the bot wrote it
+        self.author_id = author_id          # Discord user ID (None in some old bot messages)
         self.author_name = author_name      # Name at the time it was sent
         self.content = content
+        self.from_bot = from_bot            # True if a bot (normally this one) wrote it
         self.reply_to_id = reply_to_id      # Bot messages: ID of the person it answered
         self.reply_to_name = reply_to_name  # Bot messages: their name at the time
-        self.discord_id = discord_id        # ID of the original Discord message, if any
+        self.discord_id = discord_id        # ID of the Discord message, if any
         self.sent_at = sent_at
 
     def __repr__(self) -> str:
@@ -45,35 +41,6 @@ class Msg:
             return NotImplemented
         return vars(self) == vars(other)
 
-    @property
-    def from_bot(self) -> bool:
-        return self.author_id is None
-
-    # --- Creating messages ---------------------------------------------------
-
-    @classmethod
-    def from_discord(cls, message: discord.Message) -> Msg:
-        """A person's message, converted from the discord.py object."""
-        return cls(
-            author_id=str(message.author.id),
-            author_name=message.author.display_name,
-            # clean_content turns raw mentions like <@1234> into readable @Name
-            content=message.clean_content,
-            discord_id=str(message.id),
-            sent_at=message.created_at,
-        )
-
-    @classmethod
-    def bot_reply(cls, content: str, reply_to_id: str, reply_to_name: str, bot_name: str = "Bot") -> Msg:
-        """One of the bot's replies, noting who it was answering."""
-        return cls(
-            author_id=None,
-            author_name=bot_name,
-            content=content,
-            reply_to_id=reply_to_id,
-            reply_to_name=reply_to_name,
-        )
-
     # --- Saving and loading --------------------------------------------------
 
     def to_dict(self) -> dict:
@@ -82,6 +49,7 @@ class Msg:
             "author_id": self.author_id,
             "author_name": self.author_name,
             "content": self.content,
+            "from_bot": self.from_bot,
             "reply_to_id": self.reply_to_id,
             "reply_to_name": self.reply_to_name,
             "discord_id": self.discord_id,
@@ -102,6 +70,7 @@ class Msg:
                 author_id=None if is_bot else data.get("author_id"),
                 author_name="Bot" if is_bot else data.get("name", "Unknown"),
                 content=data.get("content", ""),
+                from_bot=is_bot,
                 reply_to_id=data.get("reply_to_id"),
                 reply_to_name=data.get("reply_to"),
             )
@@ -111,6 +80,8 @@ class Msg:
             author_id=data.get("author_id"),
             author_name=data["author_name"],
             content=data["content"],
+            # Messages saved before from_bot existed marked the bot with author_id None
+            from_bot=data.get("from_bot", data.get("author_id") is None),
             reply_to_id=data.get("reply_to_id"),
             reply_to_name=data.get("reply_to_name"),
             discord_id=data.get("discord_id"),
