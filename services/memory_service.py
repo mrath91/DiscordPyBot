@@ -3,7 +3,7 @@ from __future__ import annotations
 from models.msg import Msg
 from models.user import User
 from services.llm_service import LLMService
-from services.transcript import format_transcript
+from utils.transcript import format_transcript
 
 
 def strip_code_fence(text: str) -> str:

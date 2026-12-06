@@ -19,9 +19,9 @@ from services.message_service import MessageService
 
 
 async def run() -> None:
-    # Start the stock MCP server as a subprocess. It stays up while the bot
+    # Start the MCP server as a subprocess. It stays up while the bot
     # runs and is shut down when this block exits (including on Ctrl+C).
-    async with MCPService("mcp_server.stock_tools", cwd=config.PROJECT_DIR) as tools:
+    async with MCPService("mcp_server", cwd=config.PROJECT_DIR) as tools:
         print(f"MCP tools: {', '.join(t.name for t in tools.tools)}")
         await run_bot(tools)
 

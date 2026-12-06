@@ -1,8 +1,5 @@
-from mcp.server.mcpserver import MCPServer
+from mcp_server.server import mcp
 import yfinance as yf
-
-# Create an MCP server with a custom name
-mcp = MCPServer("Stock Price Server")
 
 @mcp.tool()
 def get_stock_price(symbol: str) -> float:
@@ -83,10 +80,3 @@ def compare_stocks(symbol1: str, symbol2: str) -> str:
     else:
         result = f"Both {symbol1} and {symbol2} have the same price (${price1:.2f})."
     return result
-
-
-if __name__ == "__main__":
-    # Serves over stdio: the bot starts this file as a subprocess and talks to
-    # it through stdin/stdout. Nothing else may print to stdout here, or it
-    # would corrupt the messages; use stderr for any logging.
-    mcp.run()
