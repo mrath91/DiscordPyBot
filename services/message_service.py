@@ -12,7 +12,7 @@ from models.user import User
 from services.file_service import FileService
 from services.llm_service import LLMService
 from services.memory_service import MemoryService
-from services.transcript import format_transcript
+from utils.transcript import format_transcript
 
 # A function that posts text to the channel and returns the sent message,
 # e.g. message.channel.send. The bot passes it in, so this service never

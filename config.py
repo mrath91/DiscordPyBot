@@ -34,9 +34,9 @@ CHANNEL_DATA_DIR: Path = DATA_DIR / "channels"  # data/channels/<channel id>.jso
 
 
 # Maximum number of messages to keep in memory for each channel
-MAX_MESSAGE_LENGTH: int = 8
+MAX_MESSAGE_LENGTH: int = 20
 # Number of messages to compact when maximum is met
-COMPACT_MESSAGE_LENGTH: int = 4
+COMPACT_MESSAGE_LENGTH: int = 10
 
 # LLM configuration
 COMPACTION_MODEL = "qwen3.8:latest"
