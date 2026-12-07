@@ -16,6 +16,9 @@ load_dotenv(PROJECT_DIR / ".env")
 # rather than with a confusing login error later.
 DISCORD_TOKEN: str = os.environ["DISCORD_TOKEN"]
 
+# Discord has a max send length of 2000 characters per message
+DISCORD_MAX_SEND_LENGTH: int = 2000
+
 # Channels where the bot replies to every message, not only when mentioned.
 # In .env this is a comma-separated list, e.g. CHANNEL_IDS=123,456
 # Empty entries and stray spaces are ignored, so an empty value gives an empty set.
@@ -32,15 +35,16 @@ DATA_DIR: Path = PROJECT_DIR / os.environ.get("DATA_DIR", "data")
 USER_DATA_DIR: Path = DATA_DIR / "users"        # data/users/<user id>/
 CHANNEL_DATA_DIR: Path = DATA_DIR / "channels"  # data/channels/<channel id>.json
 
+
 # Maximum number of messages to keep in memory for each channel
 MAX_MESSAGE_LENGTH: int = 20
 # Number of messages to compact when maximum is met
 COMPACT_MESSAGE_LENGTH: int = 10
 
 # LLM configuration
-COMPACTION_MODEL = "gpt-oss:latest"
-CHAT_MODEL = "gpt-oss:latest"
-THINK = "low"
+COMPACTION_MODEL = "qwen3.8:latest"
+CHAT_MODEL = "qwen3.8:latest"
+THINK = False
 TEMPERATURE = 0.7
 # Lower for the memory model, so summaries stick to what was actually said
 COMPACTION_TEMPERATURE = 0.2
