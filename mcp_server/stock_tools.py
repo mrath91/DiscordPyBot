@@ -27,17 +27,6 @@ def get_stock_price(symbol: str) -> float:
         # Return -1.0 to indicate an error occurred when fetching the stock price
         return -1.0
 
-@mcp.resource("stock://{symbol}")
-def stock_resource(symbol: str) -> str:
-    """
-    Expose stock price data as a resource.
-    Returns a formatted string with the current stock price for the given symbol.
-    """
-    price = get_stock_price(symbol)
-    if price < 0:
-        return f"Error: Could not retrieve price for symbol '{symbol}'."
-    return f"The current price of '{symbol}' is ${price:.2f}."
-
 @mcp.tool()
 def get_stock_history(symbol: str, period: str = "1mo") -> str:
     """

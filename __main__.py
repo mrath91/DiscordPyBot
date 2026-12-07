@@ -55,7 +55,11 @@ async def run_bot(tools: MCPService) -> None:
         max_history=config.MAX_MESSAGE_LENGTH,
         compact_count=config.COMPACT_MESSAGE_LENGTH,
     )
-    bot = Bot(handler=service.handle, channel_ids=config.CHANNEL_IDS)
+    bot = Bot(
+        handler=service.handle,
+        channel_ids=config.CHANNEL_IDS,
+        max_message_length=config.DISCORD_MAX_SEND_LENGTH
+    )
     # "async with" closes the Discord connection cleanly when the bot stops
     async with bot:
         await bot.start(config.DISCORD_TOKEN)

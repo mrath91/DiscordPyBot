@@ -49,6 +49,7 @@ class LLMService:
         tools: Tools | None = None,
         max_tool_rounds: int = 5,
     ) -> None:
+        
         self.model = model
         # Async, so the bot keeps handling other channels while the model works.
         # Defaults to Ollama on this machine (http://localhost:11434).

@@ -16,6 +16,9 @@ load_dotenv(PROJECT_DIR / ".env")
 # rather than with a confusing login error later.
 DISCORD_TOKEN: str = os.environ["DISCORD_TOKEN"]
 
+# Discord has a max send length of 2000 characters per message
+DISCORD_MAX_SEND_LENGTH: int = 2000
+
 # Channels where the bot replies to every message, not only when mentioned.
 # In .env this is a comma-separated list, e.g. CHANNEL_IDS=123,456
 # Empty entries and stray spaces are ignored, so an empty value gives an empty set.

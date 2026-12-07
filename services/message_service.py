@@ -81,6 +81,7 @@ class MessageService:
         max_history: int = 8,
         compact_count: int = 4,
     ) -> None:
+        
         if not 0 < compact_count <= max_history:
             raise ValueError(
                 f"compact_count ({compact_count}) must be between 1 and max_history ({max_history})"
@@ -169,8 +170,10 @@ class MessageService:
                 reply = await self.generate_reply(channel, user)
                 sent = await send(reply)
 
-                # Record the bot's reply as Discord actually posted it
-                channel.add_message(to_msg(sent, reply_to=user_msg))
+                # Record the bot's full reply
+                bot_msg = to_msg(sent, reply_to=user_msg)
+                bot_msg.content = reply
+                channel.add_message(bot_msg)
             finally:
                 # Save even if replying failed, so their message isn't lost.
                 # Inside the lock, so the file always ends with the newest state.
