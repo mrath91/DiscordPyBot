@@ -13,6 +13,7 @@ from services.file_service import FileService
 from services.llm_service import LLMService
 from services.memory_service import MemoryService
 from utils.transcript import format_transcript
+from db.store import Store
 
 # A function that posts text to the channel and returns the sent message,
 # e.g. message.channel.send. The bot passes it in, so this service never
@@ -75,6 +76,7 @@ class MessageService:
     def __init__(
         self,
         files: FileService,
+        store: Store,
         chat_llm: LLMService,
         chat_prompt: str,
         memory: MemoryService,
@@ -87,6 +89,7 @@ class MessageService:
                 f"compact_count ({compact_count}) must be between 1 and max_history ({max_history})"
             )
         self.files = files
+        self.store = store
         self.chat_llm = chat_llm
         self.chat_prompt = chat_prompt      # instructions for the chat model (prompts/general_chat.md)
         self.memory = memory
@@ -159,6 +162,28 @@ class MessageService:
         user = self.get_user(
             str(message.author.id), message.author.name, message.author.display_name
         )
+        
+        db_channel = self.store.get_or_create_channel(
+            channel_id = message.channel.id,
+            is_dm = message.guild is None,
+            guild_id = message.guild.id if message.guild else None,
+            channel_name = getattr(message.channel, "name", None),
+        )
+        
+        db_user = self.store.get_or_create_user(
+            user_id = message.author.id,
+            username = message.author.name,
+            display_name = message.author.display_name,
+        )
+        
+        db_message = self.store.add_message(
+            discord_id = message.id,
+            channel_id = db_channel.channel_id,
+            author_id = db_user.user_id,
+            author_name = message.author.display_name,
+            content = message.clean_content,
+            sent_at = message.created_at,
+        )
 
         async with self._lock_for(channel.channel_id):
             try:
@@ -174,6 +199,22 @@ class MessageService:
                 bot_msg = to_msg(sent, reply_to=user_msg)
                 bot_msg.content = reply
                 channel.add_message(bot_msg)
+
+                db_bot = self.store.get_or_create_user(
+                    user_id=sent.author.id,
+                    username=sent.author.name,
+                    display_name=sent.author.display_name,
+                )
+                self.store.add_message(
+                    discord_id=sent.id,
+                    channel_id=db_channel.channel_id,
+                    author_id=db_bot.user_id,
+                    author_name=sent.author.display_name,
+                    content=reply,                      # the full reply, not just the last chunk
+                    from_bot=True,
+                    reply_to_id=db_user.user_id,
+                    sent_at=sent.created_at,
+)
             finally:
                 # Save even if replying failed, so their message isn't lost.
                 # Inside the lock, so the file always ends with the newest state.

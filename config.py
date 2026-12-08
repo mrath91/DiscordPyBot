@@ -42,9 +42,9 @@ MAX_MESSAGE_LENGTH: int = 20
 COMPACT_MESSAGE_LENGTH: int = 10
 
 # LLM configuration
-COMPACTION_MODEL = "qwen3.8:latest"
-CHAT_MODEL = "qwen3.8:latest"
-THINK = False
+COMPACTION_MODEL = "gpt-oss:20b"
+CHAT_MODEL = "gpt-oss:20b"
+THINK = "low"
 TEMPERATURE = 0.7
 # Lower for the memory model, so summaries stick to what was actually said
 COMPACTION_TEMPERATURE = 0.2
@@ -52,3 +52,5 @@ LLM_OPTIONS: dict = {}
 
 # The models' instructions, one markdown file each
 PROMPT_DIR: Path = PROJECT_DIR / "prompts"
+
+DATABASE_PATH: Path = DATA_DIR / "bot.db"
