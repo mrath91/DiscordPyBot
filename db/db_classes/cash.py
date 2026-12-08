@@ -20,7 +20,8 @@ class Cash(Base):
 
     cash_id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"), index=True)  # no unique
-    amount_cents: Mapped[int]
+    asset_amount_cents: Mapped[int] = mapped_column()
+    liability_ammount_cents: Mapped[int] = mapped_column()
     note: Mapped[str | None] = mapped_column(String(100))   # "starting cash", "deposit", ...
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
