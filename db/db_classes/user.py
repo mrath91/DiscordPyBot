@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from sqlalchemy import JSON, BigInteger, String
+from sqlalchemy.ext.mutable import MutableList
+from sqlalchemy.orm import Mapped, Session, WriteOnlyMapped, mapped_column, relationship
+
+from db.db_classes.base import Base
+
+if TYPE_CHECKING:            # for type hints only, so the files don't import each other
+    from db.db_classes.memory import Memory
+    from db.db_classes.msg import Msg
+
+
+class User(Base):
+    """A Discord user the bot has seen, including the bot itself."""
+
+    __tablename__ = "users"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    username: Mapped[str] = mapped_column(String(100))
+    display_name: Mapped[str] = mapped_column(String(100))
+    # Past display names. MutableList so that changes like aliases.append(...) are saved.
+    aliases: Mapped[list[str]] = mapped_column(MutableList.as_mutable(JSON), default=list)
+
+    # Every message this user wrote. Write-only, because it grows forever: it can't
+    # be loaded all at once by accident, only queried, e.g.
+    # session.scalars(user.messages.select().limit(20))
+    messages: WriteOnlyMapped[Msg] = relationship(
+        back_populates="author", foreign_keys="Msg.author_id"
+    )
+    # Every remembered fact about this user, public and private
+    memories: Mapped[list[Memory]] = relationship(back_populates="user")
+
+    @classmethod
+    def get_by_id(cls, session: Session, user_id: int) -> User | None:
+        """The user with this ID, or None if there isn't one."""
+        return session.get(cls, user_id)
