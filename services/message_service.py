@@ -162,20 +162,23 @@ class MessageService:
         user = self.get_user(
             str(message.author.id), message.author.name, message.author.display_name
         )
-        
+
+        # TODO: For future db swap-over - record the channel to the database
         db_channel = self.store.get_or_create_channel(
             channel_id = message.channel.id,
             is_dm = message.guild is None,
             guild_id = message.guild.id if message.guild else None,
             channel_name = getattr(message.channel, "name", None),
         )
-        
+
+        # TODO: For future db swap-over - record the user to the database
         db_user = self.store.get_or_create_user(
             user_id = message.author.id,
             username = message.author.name,
             display_name = message.author.display_name,
         )
-        
+
+        # TODO: For future db swap-over - record the message to the database
         db_message = self.store.add_message(
             discord_id = message.id,
             channel_id = db_channel.channel_id,
@@ -184,6 +187,9 @@ class MessageService:
             content = message.clean_content,
             sent_at = message.created_at,
         )
+
+        # TODO: use db to get max history
+        db_message_history = self.store.recent_messages(channel_id=db_channel.channel_id, limit=self.max_history)
 
         async with self._lock_for(channel.channel_id):
             try:
@@ -195,6 +201,12 @@ class MessageService:
                 reply = await self.generate_reply(channel, user)
                 sent = await send(reply)
 
+
+                # # TODO - NEW REPLY
+                # reply = await self.generate_reply(channel, user)
+                # sent = await send(reply)
+
+
                 # Record the bot's full reply
                 bot_msg = to_msg(sent, reply_to=user_msg)
                 bot_msg.content = reply
@@ -205,7 +217,9 @@ class MessageService:
                     username=sent.author.name,
                     display_name=sent.author.display_name,
                 )
-                self.store.add_message(
+
+                # TODO: For future db swap-over - record the bot's reply to the database
+                db_bot_message = self.store.add_message(
                     discord_id=sent.id,
                     channel_id=db_channel.channel_id,
                     author_id=db_bot.user_id,
