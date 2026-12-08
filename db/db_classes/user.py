@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import JSON, BigInteger, String
 from sqlalchemy.ext.mutable import MutableList
-from sqlalchemy.orm import Mapped, Session, WriteOnlyMapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, WriteOnlyMapped, mapped_column, relationship
 
 from db.db_classes.base import Base
 
@@ -32,8 +32,3 @@ class User(Base):
     )
     # Every remembered fact about this user, public and private
     memories: Mapped[list[Memory]] = relationship(back_populates="user")
-
-    @classmethod
-    def get_by_id(cls, session: Session, user_id: int) -> User | None:
-        """The user with this ID, or None if there isn't one."""
-        return session.get(cls, user_id)

@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import BigInteger, ForeignKey, Index, Text
-from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db.db_classes.base import Base
 
@@ -40,8 +40,3 @@ class Msg(Base):
     # Two foreign keys point at users, so each relationship names its column
     author: Mapped[User] = relationship(back_populates="messages", foreign_keys=[author_id])
     reply_to: Mapped[User | None] = relationship(foreign_keys=[reply_to_id])
-
-    @classmethod
-    def get_by_id(cls, session: Session, discord_id: int) -> Msg | None:
-        """The message with this Discord ID, or None if there isn't one."""
-        return session.get(cls, discord_id)

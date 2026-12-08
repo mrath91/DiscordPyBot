@@ -52,3 +52,5 @@ LLM_OPTIONS: dict = {}
 
 # The models' instructions, one markdown file each
 PROMPT_DIR: Path = PROJECT_DIR / "prompts"
+
+DATABASE_PATH: Path = DATA_DIR / "bot.db"
