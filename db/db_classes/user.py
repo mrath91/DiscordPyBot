@@ -9,6 +9,7 @@ from sqlalchemy.orm import Mapped, WriteOnlyMapped, mapped_column, relationship
 from db.db_classes.base import Base
 
 if TYPE_CHECKING:            # for type hints only, so the files don't import each other
+    from db.db_classes.ledger import Ledger
     from db.db_classes.memory import Memory
     from db.db_classes.msg import Msg
 
@@ -32,3 +33,5 @@ class User(Base):
     )
     # Every remembered fact about this user, public and private
     memories: Mapped[list[Memory]] = relationship(back_populates="user")
+    # Every trade this user made. Write-only, like messages: it grows forever.
+    ledger_entries: WriteOnlyMapped[Ledger] = relationship(back_populates="user")

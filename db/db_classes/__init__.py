@@ -8,5 +8,8 @@ from db.db_classes.channel import Channel
 from db.db_classes.memory import Memory
 from db.db_classes.msg import Msg
 from db.db_classes.user import User
+from db.db_classes.ticker import Ticker
+from db.db_classes.ledger import Ledger
+from db.db_classes.price_history import PriceHistory
 
-__all__ = ["Base", "Channel", "Memory", "Msg", "User"]
+__all__ = ["Base", "Channel", "Memory", "Msg", "User", "Ticker", "Ledger", "PriceHistory"]
