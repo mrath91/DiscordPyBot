@@ -11,5 +11,6 @@ from db.db_classes.user import User
 from db.db_classes.ticker import Ticker
 from db.db_classes.ledger import Ledger
 from db.db_classes.price_history import PriceHistory
+from db.db_classes.cash import Cash
 
-__all__ = ["Base", "Channel", "Memory", "Msg", "User", "Ticker", "Ledger", "PriceHistory"]
+__all__ = ["Base", "Channel", "Memory", "Msg", "User", "Ticker", "Ledger", "PriceHistory", "Cash"]

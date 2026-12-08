@@ -30,9 +30,9 @@ class Ledger(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"), index=True)
     ticker_id: Mapped[int] = mapped_column(ForeignKey("tickers.ticker_id"))
     # Positive = bought, negative = sold. A float, so fractional shares work.
-    share_quantity: Mapped[float]
+    share_quantity: Mapped[float] = mapped_column()
     # The price per share at the time of the trade, in cents ($12.34 = 1234)
-    share_price_cents: Mapped[int]
+    share_price_cents: Mapped[int] = mapped_column()
     transaction_date: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
     user: Mapped[User] = relationship(back_populates="ledger_entries")

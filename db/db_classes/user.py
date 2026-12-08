@@ -12,6 +12,7 @@ if TYPE_CHECKING:            # for type hints only, so the files don't import ea
     from db.db_classes.ledger import Ledger
     from db.db_classes.memory import Memory
     from db.db_classes.msg import Msg
+    from db.db_classes.cash import Cash
 
 
 class User(Base):
@@ -35,3 +36,4 @@ class User(Base):
     memories: Mapped[list[Memory]] = relationship(back_populates="user")
     # Every trade this user made. Write-only, like messages: it grows forever.
     ledger_entries: WriteOnlyMapped[Ledger] = relationship(back_populates="user")
+    cash_entries: Mapped[list[Cash]] = relationship(back_populates="user")    
