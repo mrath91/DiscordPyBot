@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import CheckConstraint, ForeignKey, String
@@ -13,17 +13,24 @@ if TYPE_CHECKING:            # for type hints only, so the files don't import ea
 
 
 class Cash(Base):
-    """Money moving into (+) or out of (−) a user's account. Trades are in the ledger."""
+    """
+    Money moving into (+) or out of (−) a user's account: starting cash,
+    deposits, withdrawals, fees. Trades are in the ledger, so cash on hand is
+    the sum of these amounts minus what the user's trades cost.
+    """
 
     __tablename__ = "cash"
-    __table_args__ = (CheckConstraint("amount_cents != 0", name="nonzero_amount"),)
+    __table_args__ = (
+        # A movement of zero changes nothing, so it's always a mistake
+        CheckConstraint("amount_cents != 0", name="nonzero_amount"),
+    )
 
     cash_id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"), index=True)  # no unique
-    asset_amount_cents: Mapped[int] = mapped_column()
-    liability_ammount_cents: Mapped[int] = mapped_column()
-    note: Mapped[str | None] = mapped_column(String(100))   # "starting cash", "deposit", ...
+    # A user has many entries; their sum is the money they've put in
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"), index=True)
+    # Positive = money in, negative = money out, in cents ($12.34 = 1234)
+    amount_cents: Mapped[int]
+    note: Mapped[str | None] = mapped_column(String(100))   # e.g. "starting cash", "deposit"
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
     user: Mapped[User] = relationship(back_populates="cash_entries")
-    
