@@ -35,6 +35,7 @@ async def run_bot(tools: MCPService) -> None:
         chat_llm = LLMService(
             model=config.CHAT_MODEL,
             think=config.THINK,
+            max_tool_calls=config.MAX_TOOL_CALLS,
             # TEMPERATURE, plus anything extra in LLM_OPTIONS (which wins if both set it)
             options={"temperature": config.TEMPERATURE, **config.LLM_OPTIONS},
             # Only the chat model gets tools: the memory model just summarizes

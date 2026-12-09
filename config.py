@@ -49,6 +49,7 @@ TEMPERATURE = 0.7
 # Lower for the memory model, so summaries stick to what was actually said
 COMPACTION_TEMPERATURE = 0.2
 LLM_OPTIONS: dict = {}
+MAX_TOOL_CALLS: int = 8
 
 # The models' instructions, one markdown file each
 PROMPT_DIR: Path = PROJECT_DIR / "prompts"
