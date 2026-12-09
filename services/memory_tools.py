@@ -90,14 +90,19 @@ class MemoryTools:
             _tool(
                 "update_memory",
                 "Rewrite one line of what you remember about the person you're "
-                "replying to, when it has changed or was wrong.",
+                "replying to: to add new details about the same topic, when it "
+                "has changed or was wrong, or to merge an overlapping line into "
+                "it. The new content replaces the whole line, so keep what's "
+                "still true.",
                 line_id=_LINE_ID,
                 content=_CONTENT,
             ),
             _tool(
                 "forget",
                 "Delete one line of what you remember about the person you're "
-                "replying to, when it's no longer true or they ask you to.",
+                "replying to: when it's no longer true and there's nothing to "
+                "replace it with, when it duplicates another line, or when they "
+                "ask you to forget it.",
                 line_id=_LINE_ID,
             ),
         ]

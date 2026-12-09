@@ -3,16 +3,16 @@
 A Discord chatbot that runs on a local [Ollama](https://ollama.com) model. It remembers each person it talks to, and it can call tools (stock prices, for now) through an MCP server.
 
 - **Local model.** Every reply comes from a model running on your machine. No hosted LLM API is used.
-- **Per-user memory.** When a channel's history gets long, the oldest messages are summarized into a memory for each person who wrote them. The bot then uses that memory in later replies.
-- **Separate public and private memory.** Conversations in server channels go into a person's public memory. DMs go into their private memory, and the bot only uses private memory in DMs.
+- **Per-user memory.** While it chats, the model saves lasting facts about the person it's replying to, and updates or removes them as they change. The bot then uses that memory in later replies.
+- **Separate public and private memory.** Facts learned in server channels go into a person's public memory. Facts learned in DMs go into their private memory, and the bot only uses private memory in DMs.
 - **Tools.** The chat model can call tools served by `mcp_server/`, such as looking up and comparing stock prices.
 
 ## Requirements
 
 - Python 3.10 or newer
-- [Ollama](https://ollama.com), running locally, with the models named in `config.py` pulled (by default `qwen3.8:latest`):
+- [Ollama](https://ollama.com), running locally, with the models named in `config.py` pulled (by default `gpt-oss:20b`):
   ```sh
-  ollama pull qwen3.8:latest
+  ollama pull gpt-oss:20b
   ```
 - A Discord bot application. In the [Discord Developer Portal](https://discord.com/developers/applications), under **Bot**, turn on **Message Content Intent**. Without it, the bot receives messages with empty text.
 
@@ -60,37 +60,28 @@ Settings live in [config.py](config.py). The main ones:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `CHAT_MODEL` | `qwen3.8:latest` | Ollama model that writes replies |
-| `COMPACTION_MODEL` | `qwen3.8:latest` | Ollama model that summarizes history into memory |
+| `CHAT_MODEL` | `gpt-oss:20b` | Ollama model that writes replies |
 | `TEMPERATURE` | `0.7` | Chat model temperature |
-| `COMPACTION_TEMPERATURE` | `0.2` | Memory model temperature. It's lower so summaries stick to what was said. |
-| `THINK` | `False` | Let reasoning models think before answering |
+| `THINK` | `"medium"` | Let reasoning models think before answering |
 | `LLM_OPTIONS` | `{}` | Extra Ollama options for the chat model |
-| `MAX_MESSAGE_LENGTH` | `20` | Number of messages a channel keeps before it is compacted |
-| `COMPACT_MESSAGE_LENGTH` | `10` | Number of the oldest messages summarized and removed in each compaction |
+| `MAX_MESSAGE_HISTORY` | `20` | How many of a channel's most recent messages the model sees |
+| `MAX_TOOL_CALLS` | `8` | How many rounds of tool calls the model may make in one reply |
 
-The bot's instructions are in `prompts/`:
-
-- `general_chat.md`: how the bot chats.
-- `memory_management.md`: how the memory model writes and updates a person's memory.
-
-Edit these to change the bot's personality or what it remembers. No code changes are needed.
+The bot's instructions are in `prompts/general_chat.md`: how it chats, and what it remembers and how. Edit it to change the bot's personality or its memory habits. No code changes are needed.
 
 ## How memory works
 
-1. Each channel or DM keeps its recent messages in `data/channels/<channel id>.json`.
-2. When a channel has more than `MAX_MESSAGE_LENGTH` messages, the oldest `COMPACT_MESSAGE_LENGTH` are summarized in the background. Each person who wrote one of those messages gets their memory updated.
-3. The messages are removed from the history only after the new memories are saved. If summarizing fails, nothing is lost, and compaction tries again after the next message.
+Everything is stored in one SQLite database, `data/bot.db`:
 
-Memory is stored as markdown, one folder per person:
+- **Messages:** every message the bot answers, and its replies. The model sees a channel's last `MAX_MESSAGE_HISTORY` of them.
+- **Memory:** one row per remembered fact. Each reply, the model is shown the facts about the person it's answering, each with its number, e.g. `[12] Works night shifts as a nurse`.
 
-```
-data/
-  users/<user id>/
-    profile.json    # names and past display names
-    memory.md       # public memory, from server channels
-    private.md      # private memory, from DMs
-  channels/<channel id>.json
+The model manages memory itself, through three tools built for each reply: `remember`, `update_memory` and `forget`. They're bound in code to the person being answered, and to public or private memory, so the model can never write to anyone else's memory.
+
+To fill in a channel's history from Discord (for example after a fresh start), stop the bot and run:
+
+```sh
+python -m utils.channel_scraper
 ```
 
 `data/` holds people's conversations and is in `.gitignore`. Don't commit it.
@@ -101,14 +92,16 @@ data/
 __main__.py          Starts everything: builds each part and connects them
 bot.py               Discord: connects, decides whether to reply, shows "typing"
 config.py            Settings, read from the environment and .env
-models/              Data only (Msg, User, Channel). No Discord code and no file access.
+db/
+  db_classes/        The database tables (users, channels, messages, memories, portfolio)
+  store.py           All reading and writing of the database
 services/
-  message_service.py Handles each message: records it, replies, starts compaction
+  message_service.py Handles each message: saves it, replies, saves the reply
   llm_service.py     Calls an Ollama model, running any tools it asks for
-  memory_service.py  Summarizes messages into a person's memory
+  memory_tools.py    The remember / update_memory / forget tools, bound to one person
+  combined_tools.py  Offers several sets of tools to the model as one
   mcp_service.py     Starts the MCP server and calls its tools
-  file_service.py    All reading and writing of data/
-utils/               Small shared helpers (e.g. the transcript format)
+utils/               Small helpers: the transcript format, the channel history scraper
 mcp_server/          The MCP tool server, run as a subprocess
 prompts/             The models' instructions, as markdown
 ```
@@ -143,5 +136,6 @@ On the next start, the new tools are listed and the chat model can use them.
 
 - **`KeyError: 'DISCORD_TOKEN'`**: `.env` is missing, or doesn't set `DISCORD_TOKEN`.
 - **The bot is online but replies to empty messages, or doesn't reply**: Message Content Intent is off in the Developer Portal.
+- **`no such column` errors after changing a model in `db/db_classes/`**: the database only creates missing tables; it never changes existing ones. Rename the column with `ALTER TABLE`, or delete `data/bot.db` to start fresh.
 - **Connection errors from Ollama**: Ollama isn't running, or the model in `config.py` hasn't been pulled (`ollama list`).
 - **`PyNaCl is not installed, voice will NOT be supported`**: this is harmless. The bot doesn't use voice.

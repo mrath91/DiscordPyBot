@@ -47,7 +47,7 @@ class LLMService:
         think: bool = False,
         options: dict | None = None,
         tools: Tools | None = None,
-        max_tool_rounds: int = 5,
+        max_tool_calls: int = 5,
     ) -> None:
         
         self.model = model
@@ -59,11 +59,16 @@ class LLMService:
         self.tools = tools                  # Tools the model may call, or None for none
         # How many times in one reply the model may call tools before giving up,
         # so a model that keeps calling tools can't loop forever
-        self.max_tool_rounds = max_tool_rounds
+        self.max_tool_calls = max_tool_calls
 
-    async def chat(self, messages: list[dict]) -> str:
+    async def chat(self, messages: list[dict], tools: Tools | None = None) -> str:
         """
         The model's reply to the messages, as plain text.
+
+        tools, if given, replaces self.tools for this reply only: for tools
+        that belong to one reply, like memory tools bound to one user. Never
+        set self.tools per reply instead: replies in different channels run
+        at the same time and share this LLMService.
 
         If the model asks to call tools, they're run and their results given
         back to it, until it answers with text:
@@ -73,9 +78,11 @@ class LLMService:
         # A copy: tool calls and results are only for this reply, and
         # shouldn't end up in the caller's list
         messages = list(messages)
-        tool_definitions = self.tools.ollama_tools() if self.tools else None
+        if tools is None:
+            tools = self.tools
+        tool_definitions = tools.ollama_tools() if tools else None
 
-        for _ in range(self.max_tool_rounds + 1):
+        for _ in range(self.max_tool_calls + 1):
             response = await self.client.chat(
                 model=self.model,
                 messages=messages,
@@ -93,7 +100,7 @@ class LLMService:
             for call in reply.tool_calls:
                 name, arguments = call.function.name, call.function.arguments or {}
                 print(f"Tool call: {name}({arguments})")
-                result = await self.tools.call(name, arguments) if self.tools else (
+                result = await tools.call(name, arguments) if tools else (
                     f"Error: no tools are available, so '{name}' can't be called."
                 )
                 messages.append({"role": "tool", "tool_name": name, "content": result})

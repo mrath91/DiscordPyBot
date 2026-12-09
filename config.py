@@ -28,26 +28,18 @@ CHANNEL_IDS: set[str] = {
     if channel_id.strip()
 }
 
-# Where saved users and channels live, relative to the project folder.
-# The default, data/, is in .gitignore: people's chats and memory must
-# never be committed.
+# Where the database lives, relative to the project folder. The default,
+# data/, is in .gitignore: people's chats and memory must never be committed.
 DATA_DIR: Path = PROJECT_DIR / os.environ.get("DATA_DIR", "data")
-USER_DATA_DIR: Path = DATA_DIR / "users"        # data/users/<user id>/
-CHANNEL_DATA_DIR: Path = DATA_DIR / "channels"  # data/channels/<channel id>.json
 
 
-# Maximum number of messages to keep in memory for each channel
-MAX_MESSAGE_LENGTH: int = 20
-# Number of messages to compact when maximum is met
-COMPACT_MESSAGE_LENGTH: int = 10
+# How many of a channel's most recent messages the chat model sees
+MAX_MESSAGE_HISTORY: int = 20
 
 # LLM configuration
-COMPACTION_MODEL = "gpt-oss:20b"
 CHAT_MODEL = "gpt-oss:20b"
 THINK = "low"
 TEMPERATURE = 0.7
-# Lower for the memory model, so summaries stick to what was actually said
-COMPACTION_TEMPERATURE = 0.2
 LLM_OPTIONS: dict = {}
 MAX_TOOL_CALLS: int = 8
 
