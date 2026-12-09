@@ -11,10 +11,10 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, event, select
+from sqlalchemy import Engine, create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 
-from db.db_classes import Base, Channel, Memory, Msg, User
+from db.db_classes import Base, Cash, Channel, Ledger, Memory, Msg, Ticker, User
 
 
 def create_db_engine(path: Path | str) -> Engine:
@@ -146,14 +146,29 @@ class Store:
             session.add(msg)
         return msg
 
-    def recent_messages(self, channel_id: int, limit: int) -> list[Msg]:
-        """The channel's last `limit` messages, oldest first (transcript order)."""
+    def delete_message(self, discord_id: int) -> bool:
+        """Deletes one message. Returns False if there was no such message."""
+        with self._sessions.begin() as session:
+            msg = session.get(Msg, discord_id)
+            if msg is None:
+                return False
+            session.delete(msg)
+        return True
+
+    def recent_messages(
+        self, channel_id: int, limit: int, up_to: int | None = None
+    ) -> list[Msg]:
+        """
+        The channel's last `limit` messages, oldest first (transcript order).
+        With up_to (a message's discord_id), the window ends at that message,
+        leaving out anything sent after it.
+        """
+        query = select(Msg).where(Msg.channel_id == channel_id)
+        if up_to is not None:
+            query = query.where(Msg.discord_id <= up_to)
         with self._sessions() as session:
             newest_first = session.scalars(
-                select(Msg)
-                .where(Msg.channel_id == channel_id)
-                .order_by(Msg.discord_id.desc())
-                .limit(limit)
+                query.order_by(Msg.discord_id.desc()).limit(limit)
             ).all()
         return list(reversed(newest_first))
 
@@ -168,13 +183,14 @@ class Store:
                 .order_by(Memory.id)
             ))
 
-    def add_memory(self, user_id: int, public: bool, text: str) -> Memory:
-        memory = Memory(user_id=user_id, public=public, text=text)
+    def add_memory(self, user_id: int, public: bool, content: str) -> Memory:
+        """Saves a new memory line; the returned row has its new id."""
+        memory = Memory(user_id=user_id, public=public, content=content)
         with self._sessions.begin() as session:
             session.add(memory)
         return memory
 
-    def update_memory(self, line_id: int, user_id: int, public: bool, text: str) -> bool:
+    def update_memory(self, line_id: int, user_id: int, public: bool, content: str) -> bool:
         """
         Replaces one memory line's text. Only finds the line if it belongs to
         this user and this kind of memory (public or private), so the model
@@ -186,8 +202,8 @@ class Store:
             if memory is None:
                 return False
             # Set on the object (not with an UPDATE statement), so validation
-            # on Memory.text and updated_at both still apply
-            memory.text = text
+            # on Memory.content and updated_at both still apply
+            memory.content = content
             return True
 
     def delete_memory(self, line_id: int, user_id: int, public: bool) -> bool:
@@ -206,3 +222,54 @@ class Store:
                 Memory.id == line_id, Memory.user_id == user_id, Memory.public == public
             )
         )
+
+    # --- Accounts ------------------------------------------------------------
+
+    def cash_entries(self, user_id: int) -> list[Cash]:
+        """Every deposit and withdrawal the user has made, oldest first."""
+        with self._sessions() as session:
+            return list(session.scalars(
+                select(Cash).where(Cash.user_id == user_id).order_by(Cash.cash_id)
+            ))
+
+    def cash_put_in(self, user_id: int) -> int:
+        """
+        The money the user has put in, in cents: starting cash and deposits,
+        minus withdrawals. 0 if they have no entries.
+        """
+        with self._sessions() as session:
+            return session.scalar(
+                select(func.coalesce(func.sum(Cash.amount_cents), 0))
+                .where(Cash.user_id == user_id)
+            )
+
+    def cash_balance(self, user_id: int) -> int:
+        """
+        The cash the user has on hand, in cents: what they've put in, minus
+        what their trades cost (a sale's negative quantity adds its money back).
+        """
+        with self._sessions() as session:
+            trades_cost = session.scalar(
+                select(func.coalesce(
+                    func.sum(Ledger.share_quantity * Ledger.share_price_cents), 0
+                )).where(Ledger.user_id == user_id)
+            )
+        # Fractional shares make the cost a float; money is kept in whole cents
+        return self.cash_put_in(user_id) - round(trades_cost)
+
+    def get_stock_ledger_by_user(self, user_id: int) -> list[Ledger]:
+        """All of the user's trades, oldest first."""
+        with self._sessions() as session:
+            return list(session.scalars(
+                select(Ledger).where(Ledger.user_id == user_id).order_by(Ledger.transaction_id)
+            ))
+
+    def get_ticker_by_id(self, ticker_id: int) -> Ticker | None:
+        """The ticker with the given ID, or None if it doesn't exist."""
+        with self._sessions() as session:
+            return session.get(Ticker, ticker_id)
+
+    def get_ticker_by_symbol(self, ticker: str) -> Ticker | None:
+        """The ticker with the given symbol (any case), or None if it doesn't exist."""
+        with self._sessions() as session:
+            return session.scalar(select(Ticker).where(Ticker.ticker == ticker.upper()))

@@ -26,7 +26,7 @@ class Memory(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"))
     # False = private (learned in DMs, only used in DMs). Private is the safer default.
     public: Mapped[bool] = mapped_column(default=False)
-    text: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC)

@@ -31,6 +31,6 @@ class Cash(Base):
     # Positive = money in, negative = money out, in cents ($12.34 = 1234)
     amount_cents: Mapped[int]
     note: Mapped[str | None] = mapped_column(String(100))   # e.g. "starting cash", "deposit"
-    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+    transaction_date: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
     user: Mapped[User] = relationship(back_populates="cash_entries")

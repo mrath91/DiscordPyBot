@@ -72,6 +72,4 @@ class Bot(Client):
                 last_message = await message.channel.send(chunk)
             return last_message
     
-        # Show "Bot is typing..." until the reply has been sent
-        async with message.channel.typing():
-            await self.handler(message, send)
+        await self.handler(message, send)
