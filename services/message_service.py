@@ -18,7 +18,7 @@ from db.store import Store
 from services.combined_tools import CombinedTools
 from services.llm_service import LLMService
 from services.memory_tools import MemoryTools
-from utils.transcript import format_db_transcript
+from utils.transcript import format_transcript
 
 # A function that posts text to the channel and returns the sent message.
 # The bot passes it in, so this service never needs the Discord client itself.
@@ -49,10 +49,6 @@ class MessageService:
     All state lives in the database (through Store), so nothing is kept in
     memory between messages except the locks.
     """
-
-    # TODO: when you swap this in, __main__.py passes only these four. Drop
-    # files=, memory= and compact_count= there, and the FileService and
-    # MemoryService it builds for them.
     def __init__(
         self,
         store: Store,
@@ -174,7 +170,7 @@ class MessageService:
         # answer; otherwise the model may answer an earlier message again.
         *earlier, latest = history
         if earlier:
-            instructions += f"\n\n# Conversation so far\n{format_db_transcript(earlier)}"
+            instructions += f"\n\n# Conversation so far\n{format_transcript(earlier)}"
 
         request = (
             f"Latest message, from {latest.author_name}:\n{latest.content}\n\n"

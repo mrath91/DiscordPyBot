@@ -42,7 +42,6 @@ async def run_bot(tools: MCPService) -> None:
             chat_llm,
             chat_prompt=(config.PROMPT_DIR / "general_chat.md").read_text(encoding="utf-8"),
             max_history=config.MAX_MESSAGE_HISTORY,
-            # compact_count=config.COMPACT_MESSAGE_LENGTH,
         )
         bot = Bot(
             handler=service.handle,
