@@ -2,8 +2,10 @@
 Handles each message the bot answers: saves it, asks the chat model for a
 reply (with recent history, memory and tools), sends it and saves it.
 
-All state lives in the database, through Store. Memory is written by the
-model itself, through the memory tools built for each reply.
+All state lives in the database, through Store. Memory is one markdown
+summary per person (public and private): the chat model appends new facts to
+it with the remember tool, and every few facts a background job rewrites the
+whole summary with those facts merged in.
 """
 from __future__ import annotations
 
@@ -23,6 +25,21 @@ from utils.transcript import format_transcript
 # A function that posts text to the channel and returns the sent message.
 # The bot passes it in, so this service never needs the Discord client itself.
 Send = Callable[[str], Awaitable[Message]]
+
+
+def clean_summary(reply: str) -> str | None:
+    """
+    The memory model's reply as a summary: "" if it said nothing is worth
+    keeping (NONE), None if it gave no reply at all. A ``` fence around the
+    whole reply, which models often add to markdown, is removed.
+    """
+    text = reply.strip()
+    if text.startswith("```") and text.endswith("```"):
+        text = text.removeprefix("```").removesuffix("```")
+        text = text.removeprefix("markdown").strip()
+    if not text:
+        return None
+    return "" if text == "NONE" else text
 
 
 def strip_speaker_prefix(reply: str, names: set[str]) -> str:
@@ -53,19 +70,31 @@ class MessageService:
         self,
         store: Store,
         chat_llm: LLMService,
+        memory_llm: LLMService,
         chat_prompt: str,
+        memory_prompt: str,
         max_history: int = 50,
+        rewrite_after: int = 5,
+        memory_max_chars: int = 2000,
     ) -> None:
         self.store = store
         self.chat_llm = chat_llm
+        self.memory_llm = memory_llm        # rewrites memory: no tools, low temperature
         self.chat_prompt = chat_prompt      # instructions for the chat model (prompts/general_chat.md)
+        # Instructions for rewriting a person's memory (prompts/memory_consolidation.md)
+        self.memory_prompt = memory_prompt
         self.max_history = max_history      # how many recent messages the model sees
+        self.rewrite_after = rewrite_after          # rewrite a memory once this many facts were added
+        self.memory_max_chars = memory_max_chars    # how long a rewritten summary may be
         # One lock per channel, so messages in a channel are handled one at a
         # time, in order, while different channels don't wait on each other.
         self._locks: dict[int, asyncio.Lock] = {}
-        # Jobs running in the background (e.g. memory consolidation later).
+        # Jobs running in the background (memory rewrites).
         # asyncio only keeps weak references to tasks, so they're held here.
         self._background_tasks: set[asyncio.Task] = set()
+        # Memories being rewritten right now, as (user_id, public), so the
+        # same memory is never rewritten twice at once
+        self._rewriting: set[tuple[int, bool]] = set()
 
     def _lock_for(self, channel_id: int) -> asyncio.Lock:
         if channel_id not in self._locks:
@@ -142,6 +171,26 @@ class MessageService:
                 sent = await send(reply)
             self._save_reply(sent, reply, channel, user)
 
+        # After the lock, so the next message in this channel doesn't wait
+        self._rewrite_memory_if_needed(user, public=not channel.is_dm)
+
+    def _rewrite_memory_if_needed(self, user: User, public: bool) -> None:
+        """
+        Starts rewriting the user's public or private memory in the background
+        once rewrite_after facts have been added to it, unless that's already
+        running. Doesn't wait for it.
+        """
+        key = (user.user_id, public)
+        if key in self._rewriting:
+            return
+        memory = self.store.get_memory(user.user_id, public)
+        if memory is None or memory.new_facts < self.rewrite_after:
+            return
+        # Marked here, not inside the job: a message arriving before the job
+        # starts would otherwise start a second one
+        self._rewriting.add(key)
+        self._run_in_background(self.rewrite_memory(user, public))
+
     async def generate_reply(self, channel: Channel, user: User, msg: Msg) -> str:
         """
         The bot's reply to the latest message in the channel, from the chat
@@ -153,12 +202,10 @@ class MessageService:
         """
         instructions = self.chat_prompt
 
-        # Private memory comes from DMs, so it's only used in DMs. Each line
-        # shows its id, which the memory tools use to update or delete it.
-        memory_lines = self.store.memory_lines(user.user_id, public=not channel.is_dm)
-        if memory_lines:
-            memory = "\n".join(f"[{line.id}] {line.content}" for line in memory_lines)
-            instructions += f"\n\n# What you remember about {user.display_name}\n{memory}"
+        # Private memory comes from DMs, so it's only used in DMs
+        memory = self.store.get_memory(user.user_id, public=not channel.is_dm)
+        if memory is not None and memory.content:
+            instructions += f"\n\n# What you remember about {user.display_name}\n{memory.content}"
 
         # Ends at msg: messages saved while this one waited for the lock came
         # later, and are answered in their own turn. msg is always included,
@@ -177,7 +224,7 @@ class MessageService:
             f"Write your reply to {latest.author_name}."
         )
 
-        # The chat model's own tools (the MCP server's), plus memory tools
+        # The chat model's own tools (the MCP server's), plus the memory tool
         # bound to this person and this kind of memory. Built here, for this
         # reply only, so the model can never choose whose memory it writes.
         memory_tools = MemoryTools(self.store, user.user_id, public=not channel.is_dm)
@@ -195,8 +242,57 @@ class MessageService:
         return strip_speaker_prefix(reply, names)
 
     # --- Background jobs -----------------------------------------------------
-    # Not used yet. Kept for memory consolidation: a job that tidies a user's
-    # memory lines in the background without making the reply wait.
+
+    async def rewrite_memory(self, user: User, public: bool) -> None:
+        """
+        Rewrites the user's public or private memory into one clean summary,
+        with the facts added since the last rewrite merged in. Run in the
+        background by _rewrite_memory_if_needed, which marks it in _rewriting first.
+
+        If the model's reply doesn't look right, the memory is left as it was
+        and the rewrite is tried again after the user's next message.
+        """
+        try:
+            memory = self.store.get_memory(user.user_id, public)
+            if memory is None:
+                return
+            # What's being rewritten. Facts added while the model works are
+            # kept by replace_memory, below the new summary.
+            current = memory.content
+
+            request = (
+                f"Name: {user.display_name}\n"
+                f"Length: under {self.memory_max_chars} characters\n\n"
+                f"# Current memory\n{current}"
+            )
+            reply = await self.memory_llm.chat([
+                {"role": "system", "content": self.memory_prompt},
+                {"role": "user", "content": request},
+            ])
+
+            summary = clean_summary(reply)
+            problem = self._summary_problem(summary, current)
+            if problem:
+                print(f"Memory rewrite for {user.display_name} not saved: {problem}")
+                return
+            self.store.replace_memory(user.user_id, public, rewritten_from=current, summary=summary)
+        finally:
+            # Even if it fails, so this memory can be rewritten next time
+            self._rewriting.discard((user.user_id, public))
+
+    def _summary_problem(self, summary: str | None, current: str) -> str | None:
+        """Why a rewritten summary shouldn't replace current, or None if it's fine."""
+        if summary is None:
+            return "the reply was empty"
+        # A rewrite merges and trims, so it can grow a little, but not much
+        # past the limit, and never by much on top of what it was given
+        if len(summary) > max(self.memory_max_chars * 1.5, len(current) * 1.2):
+            return f"it's {len(summary)} characters, too long"
+        # Losing most of a long memory in one go is more likely a broken reply
+        # than a good summary
+        if len(current) > 500 and len(summary) < len(current) * 0.2:
+            return f"it's {len(summary)} characters, down from {len(current)}"
+        return None
 
     def _run_in_background(self, job: Coroutine) -> None:
         """Starts a job without waiting for it; any error it raises is printed."""

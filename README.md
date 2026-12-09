@@ -66,17 +66,22 @@ Settings live in [config.py](config.py). The main ones:
 | `LLM_OPTIONS` | `{}` | Extra Ollama options for the chat model |
 | `MAX_MESSAGE_HISTORY` | `20` | How many of a channel's most recent messages the model sees |
 | `MAX_TOOL_CALLS` | `8` | How many rounds of tool calls the model may make in one reply |
+| `MEMORY_REWRITE_AFTER` | `5` | Rewrite a person's memory summary once this many facts were added |
+| `MEMORY_MAX_CHARS` | `2000` | Longest a rewritten memory summary may be |
+| `MEMORY_TEMPERATURE` | `0.2` | Temperature for memory rewrites |
 
-The bot's instructions are in `prompts/general_chat.md`: how it chats, and what it remembers and how. Edit it to change the bot's personality or its memory habits. No code changes are needed.
+The bot's instructions are in `prompts/general_chat.md`: how it chats, and what it remembers and how. Edit it to change the bot's personality or what it remembers; `prompts/memory_consolidation.md` controls how memory summaries are written. No code changes are needed.
 
 ## How memory works
 
 Everything is stored in one SQLite database, `data/bot.db`:
 
 - **Messages:** every message the bot answers, and its replies. The model sees a channel's last `MAX_MESSAGE_HISTORY` of them.
-- **Memory:** one row per remembered fact. Each reply, the model is shown the facts about the person it's answering, each with its number, e.g. `[12] Works night shifts as a nurse`.
+- **Memory:** one markdown summary per person, public (learned in servers) and private (learned in DMs, only used in DMs). Each reply, the model is shown the summary for the person it's answering.
 
-The model manages memory itself, through three tools built for each reply: `remember`, `update_memory` and `forget`. They're bound in code to the person being answered, and to public or private memory, so the model can never write to anyone else's memory.
+The model adds to memory with one tool, `remember`, which appends a fact below the summary. The tool is built for each reply and bound in code to the person being answered, and to public or private memory, so the model can never write to anyone else's memory.
+
+Once `MEMORY_REWRITE_AFTER` facts have been added, a background job has the model rewrite the whole summary with them merged in (`prompts/memory_consolidation.md`), keeping it under `MEMORY_MAX_CHARS`. If the rewrite looks broken (empty, far too long, or most of the memory gone), it's not saved, and it's tried again after that person's next message.
 
 To fill in a channel's history from Discord (for example after a fresh start), stop the bot and run:
 
@@ -98,7 +103,7 @@ db/
 services/
   message_service.py Handles each message: saves it, replies, saves the reply
   llm_service.py     Calls an Ollama model, running any tools it asks for
-  memory_tools.py    The remember / update_memory / forget tools, bound to one person
+  memory_tools.py    The remember tool, bound to one person
   combined_tools.py  Offers several sets of tools to the model as one
   mcp_service.py     Starts the MCP server and calls its tools
 utils/               Small helpers: the transcript format, the channel history scraper

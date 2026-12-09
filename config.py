@@ -36,6 +36,15 @@ DATA_DIR: Path = PROJECT_DIR / os.environ.get("DATA_DIR", "data")
 # How many of a channel's most recent messages the chat model sees
 MAX_MESSAGE_HISTORY: int = 20
 
+# Memory: each person has a markdown summary (public and private). The chat
+# model appends new facts to it; once MEMORY_REWRITE_AFTER facts have been
+# added, it's rewritten in the background with them merged in, kept under
+# MEMORY_MAX_CHARS characters (about 4 characters a token).
+MEMORY_REWRITE_AFTER: int = 5
+MEMORY_MAX_CHARS: int = 2000
+# The rewrite should stick to the facts, not get creative
+MEMORY_TEMPERATURE: float = 0.2
+
 # LLM configuration
 CHAT_MODEL = "gpt-oss:20b"
 THINK = "low"
