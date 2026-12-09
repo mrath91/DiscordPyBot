@@ -48,7 +48,7 @@ MEMORY_TEMPERATURE: float = 0.2
 # LLM configuration
 CHAT_MODEL = "gpt-oss:20b"
 THINK = "low"
-TEMPERATURE = 0.5
+TEMPERATURE = 0.6
 LLM_OPTIONS: dict = {}
 MAX_TOOL_CALLS: int = 8
 
