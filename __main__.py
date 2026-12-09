@@ -12,9 +12,7 @@ import discord
 import config
 from bot import Bot
 from db.store import create_db_engine, Store
-from services.file_service import FileService
 from services.llm_service import LLMService
-from services.memory_service import MemoryService
 from services.mcp_service import MCPService
 from services.message_service import MessageService
 
@@ -39,17 +37,6 @@ async def run_bot(tools: MCPService) -> None:
             options={"temperature": config.TEMPERATURE, **config.LLM_OPTIONS},
             tools=tools,
         )
-        # memory_llm = LLMService(
-        #     model=config.COMPACTION_MODEL,
-        #     think=config.THINK,
-        #     options={"temperature": config.COMPACTION_TEMPERATURE},
-        # )
-        # read_text fails right away if the prompt file is missing,
-        # rather than the bot running with no instructions
-        # memory = MemoryService(
-        #     memory_llm,
-        #     memory_prompt=(config.PROMPT_DIR / "memory_management.md").read_text(encoding="utf-8"),
-        # )
         service = MessageService(
             store,
             chat_llm,

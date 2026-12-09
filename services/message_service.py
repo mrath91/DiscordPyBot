@@ -1,15 +1,9 @@
 """
-The database version of MessageService. Replaces message_service.py once
-handle() and generate_reply() are filled in.
+Handles each message the bot answers: saves it, asks the chat model for a
+reply (with recent history, memory and tools), sends it and saves it.
 
-What's gone, compared with message_service.py, and why:
-- FileService, the in-memory self.users / self.channels dicts, and
-  get_channel() / get_user(): Store does all of that now.
-- models/ (Channel, User, Msg) and to_msg(): the db rows replace them.
-- Compaction (compact_channel, _update_memory, the user locks): the history
-  is now a rolling window read from the database, so nothing needs folding
-  away. Memory will be written by the model through tools instead (see the
-  TODO at the bottom).
+All state lives in the database, through Store. Memory is written by the
+model itself, through the memory tools built for each reply.
 """
 from __future__ import annotations
 
@@ -21,7 +15,9 @@ from discord import Message
 
 from db.db_classes import Channel, Msg, User
 from db.store import Store
+from services.combined_tools import CombinedTools
 from services.llm_service import LLMService
+from services.memory_tools import MemoryTools
 from utils.transcript import format_db_transcript
 
 # A function that posts text to the channel and returns the sent message.
@@ -185,20 +181,22 @@ class MessageService:
             f"Write your reply to {latest.author_name}."
         )
 
-        reply = await self.chat_llm.chat([
-            {"role": "system", "content": instructions},
-            {"role": "user", "content": request},
-        ])
+        # The chat model's own tools (the MCP server's), plus memory tools
+        # bound to this person and this kind of memory. Built here, for this
+        # reply only, so the model can never choose whose memory it writes.
+        memory_tools = MemoryTools(self.store, user.user_id, public=not channel.is_dm)
+        tools = CombinedTools(self.chat_llm.tools, memory_tools)
+
+        reply = await self.chat_llm.chat(
+            [
+                {"role": "system", "content": instructions},
+                {"role": "user", "content": request},
+            ],
+            tools=tools,
+        )
 
         names: set[str] = {m.author_name for m in history if not m.from_bot}
         return strip_speaker_prefix(reply, names)
-
-    # --- Memory tools (later) -------------------------------------------------
-    # TODO: tools the chat model can call to remember things, bound to the
-    # current user, e.g. remember(text) -> store.add_memory(user.user_id,
-    # public, text), plus update and delete by line id. Build them per reply
-    # inside generate_reply, so user and public come from code, never from
-    # the model. Write the plain version above first.
 
     # --- Background jobs -----------------------------------------------------
     # Not used yet. Kept for memory consolidation: a job that tidies a user's
