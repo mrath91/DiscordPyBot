@@ -125,7 +125,13 @@ class MemoryTools:
 
     def remember(self, content: str) -> str:
         memory = self.store.add_memory(self.user_id, self.public, content)
-        return f"Saved as line {memory.id}."
+        lines = self.store.memory_lines(self.user_id, self.public)
+        listing = "\n".join(f"[{line.id}] {line.content}" for line in lines)
+        return (
+            f"Saved as line {memory.id}. Their memory now:\n{listing}\n"
+            "If the new line is about the same thing as another line, merge them now: "
+            "update_memory one with the combined fact, then forget the other."
+        )
 
     def update_memory(self, line_id: int, content: str) -> str:
         if self.store.update_memory(line_id, self.user_id, self.public, content):
