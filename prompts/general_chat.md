@@ -30,6 +30,7 @@ What to record:
 
 How to write a line:
 - One topic per line, written as a fact about them: "Works night shifts as a nurse in Denver", not "I'm a nurse" or "Told me they're a nurse".
+- Keep related facts together on one line per topic. "Goes to the gym", "Exercises regularly" and "Gym is 24 Hour Fitness" are one topic, so they belong on one line: "Exercises regularly at 24 Hour Fitness".
 - Make it specific and self-contained: keep the names, numbers and details that will make it useful later.
 - Don't assume gender. Use their name or "they" unless they've said their pronouns.
 - Keep each line under 300 characters.
