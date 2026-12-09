@@ -31,35 +31,31 @@ async def run_bot(tools: MCPService) -> None:
     engine = create_db_engine(config.DATABASE_PATH)
     try:
         store = Store(engine)
-        files = FileService(config.USER_DATA_DIR, config.CHANNEL_DATA_DIR)
         chat_llm = LLMService(
             model=config.CHAT_MODEL,
             think=config.THINK,
             max_tool_calls=config.MAX_TOOL_CALLS,
             # TEMPERATURE, plus anything extra in LLM_OPTIONS (which wins if both set it)
             options={"temperature": config.TEMPERATURE, **config.LLM_OPTIONS},
-            # Only the chat model gets tools: the memory model just summarizes
             tools=tools,
         )
-        memory_llm = LLMService(
-            model=config.COMPACTION_MODEL,
-            think=config.THINK,
-            options={"temperature": config.COMPACTION_TEMPERATURE},
-        )
+        # memory_llm = LLMService(
+        #     model=config.COMPACTION_MODEL,
+        #     think=config.THINK,
+        #     options={"temperature": config.COMPACTION_TEMPERATURE},
+        # )
         # read_text fails right away if the prompt file is missing,
         # rather than the bot running with no instructions
-        memory = MemoryService(
-            memory_llm,
-            memory_prompt=(config.PROMPT_DIR / "memory_management.md").read_text(encoding="utf-8"),
-        )
+        # memory = MemoryService(
+        #     memory_llm,
+        #     memory_prompt=(config.PROMPT_DIR / "memory_management.md").read_text(encoding="utf-8"),
+        # )
         service = MessageService(
-            files,
             store,
             chat_llm,
             chat_prompt=(config.PROMPT_DIR / "general_chat.md").read_text(encoding="utf-8"),
-            memory=memory,
-            max_history=config.MAX_MESSAGE_LENGTH,
-            compact_count=config.COMPACT_MESSAGE_LENGTH,
+            max_history=config.MAX_MESSAGE_HISTORY,
+            # compact_count=config.COMPACT_MESSAGE_LENGTH,
         )
         bot = Bot(
             handler=service.handle,

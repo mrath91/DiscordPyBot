@@ -47,7 +47,7 @@ class LLMService:
         think: bool = False,
         options: dict | None = None,
         tools: Tools | None = None,
-        max_tool_rounds: int = 5,
+        max_tool_calls: int = 5,
     ) -> None:
         
         self.model = model
@@ -59,7 +59,7 @@ class LLMService:
         self.tools = tools                  # Tools the model may call, or None for none
         # How many times in one reply the model may call tools before giving up,
         # so a model that keeps calling tools can't loop forever
-        self.max_tool_rounds = max_tool_rounds
+        self.max_tool_calls = max_tool_calls
 
     async def chat(self, messages: list[dict]) -> str:
         """
@@ -75,7 +75,7 @@ class LLMService:
         messages = list(messages)
         tool_definitions = self.tools.ollama_tools() if self.tools else None
 
-        for _ in range(self.max_tool_rounds + 1):
+        for _ in range(self.max_tool_calls + 1):
             response = await self.client.chat(
                 model=self.model,
                 messages=messages,
