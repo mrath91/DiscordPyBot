@@ -28,6 +28,22 @@ def get_stock_price(symbol: str) -> float:
         return -1.0
 
 @mcp.tool()
+def get_multiple_stock_prices(symbols: list[str]) -> list[dict[str, float]]:
+    """
+    Retrieve the current stock price for all given ticker symbols.
+    Returns a list of dictionaries of tickers and their current price: [{ticker: price}, ...]
+    """
+    
+    return_list = []
+    for symbol in symbols:
+        return_dict = {}
+        price = get_stock_price(symbol)
+        return_dict[symbol] = price
+        return_list.append(return_dict)
+
+    return return_list
+
+@mcp.tool()
 def get_stock_history(symbol: str, period: str = "1mo") -> str:
     """
     Retrieve historical data for a stock given a ticker symbol and a period.
