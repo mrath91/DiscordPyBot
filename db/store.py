@@ -14,7 +14,7 @@ from pathlib import Path
 from sqlalchemy import Engine, create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 
-from db.db_classes import Base, Cash, Channel, Ledger, Memory, Msg, Ticker, User
+from db.db_classes import Base, Cash, Channel, ExtractionCursor, Ledger, Memory, Msg, Ticker, User
 
 
 def create_db_engine(path: Path | str) -> Engine:
@@ -49,8 +49,8 @@ class Store:
     Each method opens its own session, commits when it succeeds (or rolls back
     if it fails) and closes it. Objects it returns stay readable afterwards,
     but their relationships can't be loaded once the session is closed, so
-    ask Store for related rows instead (e.g. memory_lines(user_id), not
-    user.memories).
+    ask Store for related rows instead (e.g. get_memory(user_id, public),
+    not user.memories).
     """
 
     def __init__(self, engine: Engine) -> None:
@@ -172,55 +172,96 @@ class Store:
             ).all()
         return list(reversed(newest_first))
 
-    # --- Memory --------------------------------------------------------------
+    # --- Memory extraction ---------------------------------------------------
+    # Each channel has a cursor: the last message already read for facts.
+    # A channel with no cursor yet has had nothing read.
 
-    def memory_lines(self, user_id: int, public: bool) -> list[Memory]:
-        """The user's public or private memory lines, oldest first."""
+    def count_unextracted(self, channel_id: int) -> int:
+        """How many messages from people (not the bot) haven't been read for facts yet."""
         with self._sessions() as session:
+            after = self._cursor_position(session, channel_id)
+            return session.scalar(
+                select(func.count()).select_from(Msg).where(
+                    Msg.channel_id == channel_id,
+                    Msg.discord_id > after,
+                    Msg.from_bot.is_(False),
+                )
+            )
+
+    def unextracted_messages(self, channel_id: int, limit: int) -> list[Msg]:
+        """
+        The oldest `limit` messages not yet read for facts, the bot's included,
+        oldest first (transcript order).
+        """
+        with self._sessions() as session:
+            after = self._cursor_position(session, channel_id)
             return list(session.scalars(
-                select(Memory)
-                .where(Memory.user_id == user_id, Memory.public == public)
-                .order_by(Memory.id)
+                select(Msg)
+                .where(Msg.channel_id == channel_id, Msg.discord_id > after)
+                .order_by(Msg.discord_id)
+                .limit(limit)
             ))
 
-    def add_memory(self, user_id: int, public: bool, content: str) -> Memory:
-        """Saves a new memory line; the returned row has its new id."""
-        memory = Memory(user_id=user_id, public=public, content=content)
+    def set_extraction_cursor(self, channel_id: int, last_message_id: int) -> None:
+        """Marks every message up to last_message_id as read. Never moves the cursor back."""
         with self._sessions.begin() as session:
-            session.add(memory)
-        return memory
-
-    def update_memory(self, line_id: int, user_id: int, public: bool, content: str) -> bool:
-        """
-        Replaces one memory line's text. Only finds the line if it belongs to
-        this user and this kind of memory (public or private), so the model
-        can't edit someone else's lines, or private ones from a server
-        channel, by guessing an ID. Returns False if nothing matched.
-        """
-        with self._sessions.begin() as session:
-            memory = self._own_memory(session, line_id, user_id, public)
-            if memory is None:
-                return False
-            # Set on the object (not with an UPDATE statement), so validation
-            # on Memory.content and updated_at both still apply
-            memory.content = content
-            return True
-
-    def delete_memory(self, line_id: int, user_id: int, public: bool) -> bool:
-        """Deletes one memory line, with the same ownership check as update_memory."""
-        with self._sessions.begin() as session:
-            memory = self._own_memory(session, line_id, user_id, public)
-            if memory is None:
-                return False
-            session.delete(memory)
-            return True
+            cursor = session.get(ExtractionCursor, channel_id)
+            if cursor is None:
+                session.add(ExtractionCursor(channel_id=channel_id, last_message_id=last_message_id))
+            elif last_message_id > cursor.last_message_id:
+                cursor.last_message_id = last_message_id
 
     @staticmethod
-    def _own_memory(session, line_id: int, user_id: int, public: bool) -> Memory | None:
+    def _cursor_position(session, channel_id: int) -> int:
+        """The last message read in the channel, or 0 if none has been."""
+        cursor = session.get(ExtractionCursor, channel_id)
+        return cursor.last_message_id if cursor is not None else 0
+
+    # --- Memory --------------------------------------------------------------
+
+    def get_memory(self, user_id: int, public: bool) -> Memory | None:
+        """The user's public or private memory, or None if nothing's been saved yet."""
+        with self._sessions() as session:
+            return self._memory_row(session, user_id, public)
+
+    def append_memory_fact(self, user_id: int, public: bool, fact: str) -> int:
+        """
+        Adds one fact to the end of the user's memory, as a "- " bullet, and
+        creates their memory the first time. Returns how many facts have been
+        appended since the last rewrite, this one included.
+        """
+        with self._sessions.begin() as session:
+            memory = self._memory_row(session, user_id, public)
+            if memory is None:
+                memory = Memory(user_id=user_id, public=public, content="", new_facts=0)
+                session.add(memory)
+            separator = "\n" if memory.content else ""
+            memory.content = f"{memory.content}{separator}- {fact}"
+            memory.new_facts += 1
+            return memory.new_facts
+
+    def replace_memory(self, user_id: int, public: bool, rewritten_from: str, summary: str) -> None:
+        """
+        Swaps in a rewritten summary of rewritten_from, the content as it was
+        when the rewrite started.
+
+        Facts can be appended while the model is rewriting. Appends only ever
+        add to the end, so whatever follows rewritten_from now is those facts:
+        they're kept below the new summary, and still count as new.
+        """
+        with self._sessions.begin() as session:
+            memory = self._memory_row(session, user_id, public)
+            if memory is None or not memory.content.startswith(rewritten_from):
+                # Changed some other way in the meantime: keep it, try again later
+                return
+            appended = memory.content[len(rewritten_from):].strip("\n")
+            memory.content = "\n".join(part for part in (summary.strip(), appended) if part)
+            memory.new_facts = len(appended.splitlines())
+
+    @staticmethod
+    def _memory_row(session, user_id: int, public: bool) -> Memory | None:
         return session.scalar(
-            select(Memory).where(
-                Memory.id == line_id, Memory.user_id == user_id, Memory.public == public
-            )
+            select(Memory).where(Memory.user_id == user_id, Memory.public == public)
         )
 
     # --- Accounts ------------------------------------------------------------
