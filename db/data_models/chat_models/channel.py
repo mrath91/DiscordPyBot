@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING
 from sqlalchemy import BigInteger, String
 from sqlalchemy.orm import Mapped, WriteOnlyMapped, mapped_column, relationship
 
-from db.db_classes.base import Base
+from db.data_models.base import Base
 
 if TYPE_CHECKING:
-    from db.db_classes.msg import Msg
+    from db.data_models.chat_models.msg import Msg
 
 
 class Channel(Base):

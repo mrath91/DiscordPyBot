@@ -6,13 +6,13 @@ from sqlalchemy import JSON, BigInteger, String
 from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import Mapped, WriteOnlyMapped, mapped_column, relationship
 
-from db.db_classes.base import Base
+from db.data_models.base import Base
 
 if TYPE_CHECKING:            # for type hints only, so the files don't import each other
-    from db.db_classes.cash import Cash
-    from db.db_classes.ledger import Ledger
-    from db.db_classes.memory import Memory
-    from db.db_classes.msg import Msg
+    from db.data_models.account_models.cash import Cash
+    from db.data_models.account_models.ledger import Ledger
+    from db.data_models.memory_models.memory import Memory
+    from db.data_models.chat_models.msg import Msg
 
 
 class User(Base):

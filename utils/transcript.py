@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:            # for type hints only
-    from db.db_classes import Msg
+    from db.data_models import Msg
 
 
 def format_transcript(messages: list[Msg], person_id: int | None = None) -> str:

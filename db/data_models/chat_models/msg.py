@@ -6,11 +6,11 @@ from typing import TYPE_CHECKING
 from sqlalchemy import BigInteger, ForeignKey, Index, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from db.db_classes.base import Base
+from db.data_models.base import Base
 
 if TYPE_CHECKING:
-    from db.db_classes.channel import Channel
-    from db.db_classes.user import User
+    from db.data_models.chat_models.channel import Channel
+    from db.data_models.chat_models.user import User
 
 
 class Msg(Base):

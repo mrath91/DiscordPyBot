@@ -14,7 +14,7 @@ from pathlib import Path
 from sqlalchemy import Engine, create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 
-from db.db_classes import Base, Cash, Channel, ExtractionCursor, Ledger, Memory, Msg, Ticker, User
+from db.data_models import Base, Cash, Channel, ExtractionCursor, Ledger, Memory, Msg, Ticker, User
 
 
 def create_db_engine(path: Path | str) -> Engine:

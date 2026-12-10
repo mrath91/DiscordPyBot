@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING
 from sqlalchemy import ForeignKey, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from db.db_classes.base import Base
+from db.data_models.base import Base
 
 if TYPE_CHECKING:            # for type hints only, so the two files don't import each other
-    from db.db_classes.user import User
+    from db.data_models.chat_models.user import User
 
 
 class Memory(Base):

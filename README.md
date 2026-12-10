@@ -103,7 +103,10 @@ __main__.py          Starts everything: builds each part and connects them
 bot.py               Discord: connects, decides whether to reply, shows "typing"
 config.py            Settings, read from the environment and .env
 db/
-  db_classes/        The database tables (users, channels, messages, memories, portfolio)
+  data_models/       The database tables, grouped by area (base.py is shared)
+    chat_models/     Users, channels, messages
+    memory_models/   Memory summaries, extraction progress
+    account_models/  Cash, ledger, tickers, price history
   store.py           All reading and writing of the database
 services/
   message_service.py Handles each message: saves it, replies, saves the reply
@@ -146,6 +149,6 @@ On the next start, the new tools are listed and the chat model can use them.
 
 - **`KeyError: 'DISCORD_TOKEN'`**: `.env` is missing, or doesn't set `DISCORD_TOKEN`.
 - **The bot is online but replies to empty messages, or doesn't reply**: Message Content Intent is off in the Developer Portal.
-- **`no such column` errors after changing a model in `db/db_classes/`**: the database only creates missing tables; it never changes existing ones. Rename the column with `ALTER TABLE`, or delete `data/bot.db` to start fresh.
+- **`no such column` errors after changing a model in `db/data_models/`**: the database only creates missing tables; it never changes existing ones. Rename the column with `ALTER TABLE`, or delete `data/bot.db` to start fresh.
 - **Connection errors from Ollama**: Ollama isn't running, or the model in `config.py` hasn't been pulled (`ollama list`).
 - **`PyNaCl is not installed, voice will NOT be supported`**: this is harmless. The bot doesn't use voice.
