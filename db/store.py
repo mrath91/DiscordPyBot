@@ -14,7 +14,7 @@ from pathlib import Path
 from sqlalchemy import Engine, create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 
-from db.db_classes import Base, Cash, Channel, Ledger, Memory, Msg, Ticker, User
+from db.db_classes import Base, Cash, Channel, ExtractionCursor, Ledger, Memory, Msg, Ticker, User
 
 
 def create_db_engine(path: Path | str) -> Engine:
@@ -171,6 +171,51 @@ class Store:
                 query.order_by(Msg.discord_id.desc()).limit(limit)
             ).all()
         return list(reversed(newest_first))
+
+    # --- Memory extraction ---------------------------------------------------
+    # Each channel has a cursor: the last message already read for facts.
+    # A channel with no cursor yet has had nothing read.
+
+    def count_unextracted(self, channel_id: int) -> int:
+        """How many messages from people (not the bot) haven't been read for facts yet."""
+        with self._sessions() as session:
+            after = self._cursor_position(session, channel_id)
+            return session.scalar(
+                select(func.count()).select_from(Msg).where(
+                    Msg.channel_id == channel_id,
+                    Msg.discord_id > after,
+                    Msg.from_bot.is_(False),
+                )
+            )
+
+    def unextracted_messages(self, channel_id: int, limit: int) -> list[Msg]:
+        """
+        The oldest `limit` messages not yet read for facts, the bot's included,
+        oldest first (transcript order).
+        """
+        with self._sessions() as session:
+            after = self._cursor_position(session, channel_id)
+            return list(session.scalars(
+                select(Msg)
+                .where(Msg.channel_id == channel_id, Msg.discord_id > after)
+                .order_by(Msg.discord_id)
+                .limit(limit)
+            ))
+
+    def set_extraction_cursor(self, channel_id: int, last_message_id: int) -> None:
+        """Marks every message up to last_message_id as read. Never moves the cursor back."""
+        with self._sessions.begin() as session:
+            cursor = session.get(ExtractionCursor, channel_id)
+            if cursor is None:
+                session.add(ExtractionCursor(channel_id=channel_id, last_message_id=last_message_id))
+            elif last_message_id > cursor.last_message_id:
+                cursor.last_message_id = last_message_id
+
+    @staticmethod
+    def _cursor_position(session, channel_id: int) -> int:
+        """The last message read in the channel, or 0 if none has been."""
+        cursor = session.get(ExtractionCursor, channel_id)
+        return cursor.last_message_id if cursor is not None else 0
 
     # --- Memory --------------------------------------------------------------
 

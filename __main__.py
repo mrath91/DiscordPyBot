@@ -37,7 +37,7 @@ async def run_bot(tools: MCPService) -> None:
             options={"temperature": config.TEMPERATURE, **config.LLM_OPTIONS},
             tools=tools,
         )
-        # Rewrites memory summaries: same model, no tools, low temperature
+        # Extracts facts and rewrites memory summaries: same model, no tools, low temperature
         memory_llm = LLMService(
             model=config.CHAT_MODEL,
             think=config.THINK,
@@ -49,9 +49,12 @@ async def run_bot(tools: MCPService) -> None:
             memory_llm,
             chat_prompt=(config.PROMPT_DIR / "general_chat.md").read_text(encoding="utf-8"),
             memory_prompt=(config.PROMPT_DIR / "memory_consolidation.md").read_text(encoding="utf-8"),
+            extraction_prompt=(config.PROMPT_DIR / "memory_extraction.md").read_text(encoding="utf-8"),
             max_history=config.MAX_MESSAGE_HISTORY,
             rewrite_after=config.MEMORY_REWRITE_AFTER,
             memory_max_chars=config.MEMORY_MAX_CHARS,
+            extract_after=config.MEMORY_EXTRACT_AFTER,
+            extract_batch=config.MEMORY_EXTRACT_BATCH,
         )
         bot = Bot(
             handler=service.handle,

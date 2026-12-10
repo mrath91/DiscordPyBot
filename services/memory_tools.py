@@ -20,9 +20,17 @@ MAX_FACT_LENGTH = 300
 
 def _fact(arguments: dict) -> str:
     """The fact argument, checked. Raises ValueError with a message for the model."""
-    fact = str(arguments.get("fact") or "").strip()
-    # Saved as a "- " bullet, so a bullet or newline from the model is dropped
-    fact = " ".join(fact.lstrip("-*• ").split())
+    return clean_fact(str(arguments.get("fact") or ""))
+
+
+def clean_fact(text: str) -> str:
+    """
+    One fact, ready to save as a "- " bullet: a leading bullet and any
+    newlines are dropped. Raises ValueError if it's empty or too long.
+    Shared by the remember tool and memory extraction, so both save facts
+    the same way.
+    """
+    fact = " ".join(text.strip().lstrip("-*• ").split())
     if not fact:
         raise ValueError("fact is missing or empty.")
     if len(fact) > MAX_FACT_LENGTH:

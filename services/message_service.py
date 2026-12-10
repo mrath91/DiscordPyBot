@@ -3,9 +3,11 @@ Handles each message the bot answers: saves it, asks the chat model for a
 reply (with recent history, memory and tools), sends it and saves it.
 
 All state lives in the database, through Store. Memory is one markdown
-summary per person (public and private): the chat model appends new facts to
-it with the remember tool, and every few facts a background job rewrites the
-whole summary with those facts merged in.
+summary per person (public and private). New facts are appended to it in two
+ways: the chat model calls the remember tool while replying, and every few
+messages a background job reads the channel's new messages and picks out
+facts about each person in them. Every few facts, another background job
+rewrites the whole summary with them merged in.
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ from db.db_classes import Channel, Msg, User
 from db.store import Store
 from services.combined_tools import CombinedTools
 from services.llm_service import LLMService
-from services.memory_tools import MemoryTools
+from services.memory_tools import MemoryTools, clean_fact
 from utils.transcript import format_transcript
 
 # A function that posts text to the channel and returns the sent message.
@@ -40,6 +42,26 @@ def clean_summary(reply: str) -> str | None:
     if not text:
         return None
     return "" if text == "NONE" else text
+
+
+def parse_facts(reply: str) -> list[str]:
+    """
+    The facts in the extraction model's reply: each "- " line, cleaned the
+    same way as the remember tool's. Anything else (a heading, a sentence,
+    NONE) is ignored, as is a fact that's empty, too long or repeated.
+    """
+    facts: list[str] = []
+    for line in reply.splitlines():
+        line = line.strip()
+        if not line.startswith(("-", "*", "•")):
+            continue
+        try:
+            fact = clean_fact(line)
+        except ValueError:
+            continue
+        if fact != "NONE" and fact not in facts:
+            facts.append(fact)
+    return facts
 
 
 def strip_speaker_prefix(reply: str, names: set[str]) -> str:
@@ -73,28 +95,47 @@ class MessageService:
         memory_llm: LLMService,
         chat_prompt: str,
         memory_prompt: str,
+        extraction_prompt: str,
         max_history: int = 50,
         rewrite_after: int = 5,
         memory_max_chars: int = 2000,
+        extract_after: int = 10,
+        extract_batch: int = 40,
+        max_facts_per_person: int = 10,
     ) -> None:
+        if not 0 < extract_after <= extract_batch:
+            raise ValueError(
+                f"extract_after ({extract_after}) must be between 1 and extract_batch ({extract_batch})"
+            )
         self.store = store
         self.chat_llm = chat_llm
-        self.memory_llm = memory_llm        # rewrites memory: no tools, low temperature
+        self.memory_llm = memory_llm        # extracts and rewrites memory: no tools, low temperature
         self.chat_prompt = chat_prompt      # instructions for the chat model (prompts/general_chat.md)
         # Instructions for rewriting a person's memory (prompts/memory_consolidation.md)
         self.memory_prompt = memory_prompt
+        # Instructions for picking facts out of a conversation (prompts/memory_extraction.md)
+        self.extraction_prompt = extraction_prompt
         self.max_history = max_history      # how many recent messages the model sees
         self.rewrite_after = rewrite_after          # rewrite a memory once this many facts were added
         self.memory_max_chars = memory_max_chars    # how long a rewritten summary may be
+        # Read a channel for facts once it has this many unread messages from people...
+        self.extract_after = extract_after
+        # ...reading at most this many messages (the bot's included) at a time
+        self.extract_batch = extract_batch
+        # Most facts saved for one person from one batch, in case the model lists everything
+        self.max_facts_per_person = max_facts_per_person
         # One lock per channel, so messages in a channel are handled one at a
         # time, in order, while different channels don't wait on each other.
         self._locks: dict[int, asyncio.Lock] = {}
-        # Jobs running in the background (memory rewrites).
+        # Jobs running in the background (memory extraction and rewrites).
         # asyncio only keeps weak references to tasks, so they're held here.
         self._background_tasks: set[asyncio.Task] = set()
         # Memories being rewritten right now, as (user_id, public), so the
         # same memory is never rewritten twice at once
         self._rewriting: set[tuple[int, bool]] = set()
+        # Channels being read for facts right now, so a channel is never read
+        # twice at once (both would read the same messages)
+        self._extracting: set[int] = set()
 
     def _lock_for(self, channel_id: int) -> asyncio.Lock:
         if channel_id not in self._locks:
@@ -172,7 +213,22 @@ class MessageService:
             self._save_reply(sent, reply, channel, user)
 
         # After the lock, so the next message in this channel doesn't wait
+        self._extract_memories_if_needed(channel)
         self._rewrite_memory_if_needed(user, public=not channel.is_dm)
+
+    def _extract_memories_if_needed(self, channel: Channel) -> None:
+        """
+        Starts reading the channel's new messages for facts in the background
+        once extract_after messages from people haven't been read, unless
+        that's already running. Doesn't wait for it.
+        """
+        if channel.channel_id in self._extracting:
+            return
+        if self.store.count_unextracted(channel.channel_id) < self.extract_after:
+            return
+        # Marked here, not inside the job, like rewrites
+        self._extracting.add(channel.channel_id)
+        self._run_in_background(self.extract_memories(channel))
 
     def _rewrite_memory_if_needed(self, user: User, public: bool) -> None:
         """
@@ -242,6 +298,75 @@ class MessageService:
         return strip_speaker_prefix(reply, names)
 
     # --- Background jobs -----------------------------------------------------
+
+    async def extract_memories(self, channel: Channel) -> None:
+        """
+        Reads the channel's oldest unread messages (up to extract_batch) and
+        appends the new facts about each person who wrote one to their memory:
+        public in a server channel, private in a DM. Then marks the messages
+        as read, and starts a rewrite for anyone whose memory now needs one.
+
+        People are done one at a time, so the chat model isn't kept waiting
+        behind several calls at once. If any of them fails (e.g. Ollama is
+        down), the messages stay unread and the batch is tried again after
+        the next message. Facts already saved for the others may then be
+        saved twice, and the rewrite merges them.
+        """
+        try:
+            batch = self.store.unextracted_messages(channel.channel_id, self.extract_batch)
+            if not batch:
+                return
+            public = not channel.is_dm
+            # Each person once, in the order they first spoke
+            author_ids = list(dict.fromkeys(m.author_id for m in batch if not m.from_bot))
+
+            failed = False
+            for author_id in author_ids:
+                try:
+                    await self._extract_for(author_id, batch, public)
+                except Exception:
+                    failed = True
+                    print(f"Memory extraction for user {author_id} failed:")
+                    traceback.print_exc()
+            if failed:
+                return
+
+            self.store.set_extraction_cursor(channel.channel_id, batch[-1].discord_id)
+
+            for author_id in author_ids:
+                user = self.store.get_user(author_id)
+                if user is not None:
+                    self._rewrite_memory_if_needed(user, public)
+        finally:
+            # Even if it fails, so this channel can be read next time
+            self._extracting.discard(channel.channel_id)
+
+    async def _extract_for(self, author_id: int, batch: list[Msg], public: bool) -> int:
+        """
+        Asks the memory model for new facts about one person in the batch and
+        appends them to their memory. Returns how many were saved.
+        """
+        # Their name as of their last message in the batch
+        name = next(m.author_name for m in reversed(batch) if m.author_id == author_id)
+        memory = self.store.get_memory(author_id, public)
+        remembered = memory.content if memory is not None and memory.content else "(nothing yet)"
+
+        request = (
+            f"Name: {name}\n\n"
+            f"# Already remembered\n{remembered}\n\n"
+            f"# Conversation\n{format_transcript(batch, person_id=author_id)}"
+        )
+        reply = await self.memory_llm.chat([
+            {"role": "system", "content": self.extraction_prompt},
+            {"role": "user", "content": request},
+        ])
+
+        facts = parse_facts(reply)[: self.max_facts_per_person]
+        for fact in facts:
+            self.store.append_memory_fact(author_id, public, fact)
+        if facts:
+            print(f"Memory extraction saved {len(facts)} fact(s) for {name}")
+        return len(facts)
 
     async def rewrite_memory(self, user: User, public: bool) -> None:
         """
