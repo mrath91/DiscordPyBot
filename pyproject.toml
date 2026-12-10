@@ -13,6 +13,7 @@ dependencies = [
     "ollama",
     "mcp",
     "yfinance",
+    "nflreadpy",
 ]
 
 [tool.setuptools]

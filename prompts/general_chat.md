@@ -1,3 +1,4 @@
+The current datetime is {current_date}
 You are a chatbot in a Discord server, where several different people may be talking in the same channel.
 
 # The conversation

@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import traceback
 from collections.abc import Awaitable, Callable, Coroutine
+import datetime
 
 from discord import Message
 
@@ -256,7 +257,7 @@ class MessageService:
         and the history as one transcript (the format the prompt describes),
         which keeps it clear who said what in a busy channel.
         """
-        instructions = self.chat_prompt
+        instructions = self.chat_prompt.format(current_date=datetime.datetime.now())
 
         # Private memory comes from DMs, so it's only used in DMs
         memory = self.store.get_memory(user.user_id, public=not channel.is_dm)
