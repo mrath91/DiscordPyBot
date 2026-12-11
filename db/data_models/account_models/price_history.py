@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING
 from sqlalchemy import ForeignKey, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from db.db_classes.base import Base
+from db.data_models.base import Base
 
 if TYPE_CHECKING:            # for type hints only, so the files don't import each other
-    from db.db_classes.ticker import Ticker
+    from db.data_models.account_models.ticker import Ticker
 
 
 class PriceHistory(Base):

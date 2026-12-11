@@ -3,7 +3,7 @@ from __future__ import annotations
 from sqlalchemy import BigInteger, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column
 
-from db.db_classes.base import Base
+from db.data_models.base import Base
 
 
 class ExtractionCursor(Base):

@@ -18,7 +18,7 @@ import datetime
 
 from discord import Message
 
-from db.db_classes import Channel, Msg, User
+from db.data_models import Channel, Msg, User
 from db.store import Store
 from services.combined_tools import CombinedTools
 from services.llm_service import LLMService

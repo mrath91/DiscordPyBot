@@ -17,6 +17,10 @@ from db.store import Store
 # Longest fact the model may save: one fact, not a summary
 MAX_FACT_LENGTH = 300
 
+# The tools MemoryTools offers. They're built per reply, so this is how
+# startup can list them before any reply exists.
+TOOL_NAMES = ("remember",)
+
 
 def _fact(arguments: dict) -> str:
     """The fact argument, checked. Raises ValueError with a message for the model."""
@@ -82,7 +86,7 @@ class MemoryTools:
         Runs the tool and returns its result as text. Anything wrong with the
         call comes back as text too, so the model can correct itself.
         """
-        if name != "remember":
+        if name not in TOOL_NAMES:
             return f"Error: there's no memory tool called '{name}'."
         try:
             fact = _fact(arguments)

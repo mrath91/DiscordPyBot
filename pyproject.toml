@@ -21,4 +21,4 @@ dependencies = [
 # Add new top-level files to py-modules, and new folders to packages.
 # Start the bot from the project folder with: python .
 py-modules = ["bot", "config"]
-packages = ["services", "utils", "mcp_server", "db", "db.db_classes"]
+packages = ["services", "utils", "mcp_server", "db", "db.data_models", "db.data_models.chat_models", "db.data_models.memory_models", "db.data_models.account_models"]

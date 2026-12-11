@@ -14,6 +14,7 @@ from bot import Bot
 from db.store import create_db_engine, Store
 from services.llm_service import LLMService
 from services.mcp_service import MCPService
+from services.memory_tools import TOOL_NAMES as MEMORY_TOOL_NAMES
 from services.message_service import MessageService
 
 
@@ -22,6 +23,8 @@ async def run() -> None:
     # runs and is shut down when this block exits (including on Ctrl+C).
     async with MCPService("mcp_server", cwd=config.PROJECT_DIR) as tools:
         print(f"MCP tools: {', '.join(t.name for t in tools.tools)}")
+        # Not from the MCP server: added to each reply, bound to the person answered
+        print(f"Memory tools (per reply): {', '.join(MEMORY_TOOL_NAMES)}")
         await run_bot(tools)
 
 

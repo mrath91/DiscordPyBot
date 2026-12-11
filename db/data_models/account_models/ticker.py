@@ -5,11 +5,11 @@ from typing import TYPE_CHECKING
 from sqlalchemy import String
 from sqlalchemy.orm import Mapped, WriteOnlyMapped, mapped_column, relationship
 
-from db.db_classes.base import Base
+from db.data_models.base import Base
 
 if TYPE_CHECKING:            # for type hints only, so the files don't import each other
-    from db.db_classes.ledger import Ledger
-    from db.db_classes.price_history import PriceHistory
+    from db.data_models.account_models.ledger import Ledger
+    from db.data_models.account_models.price_history import PriceHistory
 
 
 class Ticker(Base):
