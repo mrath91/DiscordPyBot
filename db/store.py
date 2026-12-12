@@ -8,6 +8,7 @@ the rest of the bot calls Store's methods and gets plain model objects back.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, UTC
 from pathlib import Path
 
@@ -257,6 +258,25 @@ class Store:
             appended = memory.content[len(rewritten_from):].strip("\n")
             memory.content = "\n".join(part for part in (summary.strip(), appended) if part)
             memory.new_facts = len(appended.splitlines())
+
+    def clean_all_memories(self, clean: Callable[[str], str]) -> list[tuple[int, bool, int]]:
+        """
+        Runs clean over every memory and saves whatever it changes, in one
+        transaction. Returns (user_id, public, lines removed) for each memory
+        that changed. new_facts is capped at the lines left, so a rewrite isn't
+        owed for facts that are gone.
+        """
+        changed = []
+        with self._sessions.begin() as session:
+            for memory in session.scalars(select(Memory)):
+                cleaned = clean(memory.content)
+                if cleaned == memory.content:
+                    continue
+                removed = len(memory.content.splitlines()) - len(cleaned.splitlines())
+                memory.content = cleaned
+                memory.new_facts = min(memory.new_facts, len(cleaned.splitlines()))
+                changed.append((memory.user_id, memory.public, removed))
+        return changed
 
     @staticmethod
     def _memory_row(session, user_id: int, public: bool) -> Memory | None:

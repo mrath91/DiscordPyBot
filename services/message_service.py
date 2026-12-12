@@ -22,7 +22,7 @@ from db.data_models import Channel, Msg, User
 from db.store import Store
 from services.combined_tools import CombinedTools
 from services.llm_service import LLMService
-from services.memory_tools import MemoryTools, clean_fact
+from services.memory_tools import MemoryTools, clean_fact, strip_account_lines
 from utils.transcript import format_transcript
 
 # A function that posts text to the channel and returns the sent message.
@@ -270,8 +270,11 @@ class MessageService:
 
         # Private memory comes from DMs, so it's only used in DMs
         memory = self.store.get_memory(user.user_id, public=not channel.is_dm)
-        if memory is not None and memory.content:
-            instructions += f"\n\n# What you remember about {user.display_name}\n{memory.content}"
+        # Any trading-account line saved before the guard existed is never shown:
+        # the model must look account data up, not quote a stale copy
+        remembered = strip_account_lines(memory.content) if memory is not None else ""
+        if remembered.strip():
+            instructions += f"\n\n# What you remember about {user.display_name}\n{remembered}"
 
         # Ends at msg: messages saved while this one waited for the lock came
         # later, and are answered in their own turn. msg is always included,
@@ -406,7 +409,12 @@ class MessageService:
             ])
 
             summary = clean_summary(reply)
-            problem = self._summary_problem(summary, current)
+            # Trading-account lines never survive a rewrite, even ones saved
+            # before the guard existed. Compared against current without them
+            # too, so dropping them isn't mistaken for a broken, shrunken reply.
+            if summary:
+                summary = strip_account_lines(summary)
+            problem = self._summary_problem(summary, strip_account_lines(current))
             if problem:
                 print(f"Memory rewrite for {user.display_name} not saved: {problem}")
                 return

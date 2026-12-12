@@ -13,6 +13,7 @@ in one go than through many small edits.
 from __future__ import annotations
 import asyncio
 import math
+import re
 from dataclasses import dataclass
 from datetime import datetime, UTC
 
@@ -42,6 +43,41 @@ def _fact(arguments: dict) -> str:
     return clean_fact(str(arguments.get("fact") or ""))
 
 
+# What trading-account data looks like in a fact. The account keeps its own
+# records, and memory must never hold a copy: it goes stale at once, and the
+# model would quote it instead of looking it up. A general interest in
+# investing ("Into stock trading", "Follows Tesla news") doesn't match.
+_ACCOUNT_PATTERNS = [re.compile(pattern, re.IGNORECASE) for pattern in (
+    r"\b[\d,.]+\s+shares?\b",                              # "50 shares of MSFT"
+    r"\bshort(ed|ing)\b|\bshort (position|sale|sell)|\bcover(ed|ing)?\b.{0,20}\bshort",
+    r"\bportfolio\b",
+    r"\b(trading|brokerage|investment|play[- ]?money|paper|stock) account\b",
+    r"\baccount (balance|value|summary|total)\b",
+    r"\b(cash|account) balance\b",
+    r"\$[\d,.]+[kmb]?\b.{0,25}\b(in )?cash\b",                  # "$38,100 in cash"
+    r"\b(un)?realized\b|\bP\s?[/&]\s?L\b|\bprofit and loss\b",
+    r"\b(long|short|stock|open) positions?\b",
+    r"\bholdings?\b",
+    r"\b(bought|buys?|buying|sold|sells?|selling|owns?|holds?|invested)\b.{0,30}\b(stocks?|shares?|ETFs?)\b",
+)]
+# A trade written with a ticker: "Bought 50 MSFT", "Sold 10 shares of TSLA".
+# Checked case-sensitively, since tickers are capitals.
+_TICKER_TRADE = re.compile(
+    r"\b(?i:bought|buy|buys|sold|sell|sells|short|shorted|covered|owns|holds)\b\s+[\d,.]+\s+"
+    r"(?i:shares?\s+of\s+)?[A-Z]{1,5}\b"
+)
+
+
+def is_account_fact(text: str) -> bool:
+    """Whether text is about the user's trading account, which memory never keeps."""
+    return bool(_TICKER_TRADE.search(text)) or any(p.search(text) for p in _ACCOUNT_PATTERNS)
+
+
+def strip_account_lines(text: str) -> str:
+    """text without any line that's about the trading account (for summaries)."""
+    return "\n".join(line for line in text.splitlines() if not is_account_fact(line))
+
+
 def clean_fact(text: str) -> str:
     """
     One fact, ready to save as a "- " bullet: a leading bullet and any
@@ -52,6 +88,11 @@ def clean_fact(text: str) -> str:
     fact = " ".join(text.strip().lstrip("-*• ").split())
     if not fact:
         raise ValueError("fact is missing or empty.")
+    if is_account_fact(fact):
+        raise ValueError(
+            "that's trading account data, which is never saved to memory: the account "
+            "keeps its own records. Don't save it; use account_summary when you need it."
+        )
     if len(fact) > MAX_FACT_LENGTH:
         raise ValueError(
             f"fact is {len(fact)} characters; keep it to one fact, under {MAX_FACT_LENGTH}."
@@ -449,6 +490,13 @@ class MemoryTools:
         else:
             parts.append(f"No {symbol} position left.")
         parts.append(f"Cash: {_dollars(cash + cash_change)}.")
+        # Builds the updated account report, which is posted after the reply.
+        # Its text for the model is dropped: the trade result above is enough.
+        await self.account_summary()
+        parts.append(
+            "The updated account report is posted to the user automatically after your "
+            "reply, so don't list their positions or write tables; just confirm the trade."
+        )
         return " ".join(parts)
 
     async def _margin_refusal(
