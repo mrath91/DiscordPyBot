@@ -8,13 +8,13 @@ the rest of the bot calls Store's methods and gets plain model objects back.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, UTC
 from pathlib import Path
 
 from sqlalchemy import Engine, create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 
-from db.data_models import Base, Cash, Channel, ExtractionCursor, Ledger, Memory, Msg, Ticker, User
+from db.data_models import Base, Cash, Channel, ExtractionCursor, Ledger, Memory, Msg, Ticker, User, Cash, PriceHistory
 
 
 def create_db_engine(path: Path | str) -> Engine:
@@ -266,51 +266,108 @@ class Store:
 
     # --- Accounts ------------------------------------------------------------
 
-    def cash_entries(self, user_id: int) -> list[Cash]:
-        """Every deposit and withdrawal the user has made, oldest first."""
-        with self._sessions() as session:
-            return list(session.scalars(
-                select(Cash).where(Cash.user_id == user_id).order_by(Cash.cash_id)
-            ))
+    # def cash_entries(self, user_id: int) -> list[Cash]:
+    #     """Every deposit and withdrawal the user has made, oldest first."""
+    #     with self._sessions() as session:
+    #         return list(session.scalars(
+    #             select(Cash).where(Cash.user_id == user_id).order_by(Cash.cash_id)
+    #         ))
 
-    def cash_put_in(self, user_id: int) -> int:
+    # def cash_put_in(self, user_id: int) -> int:
+    #     """
+    #     The money the user has put in, in cents: starting cash and deposits,
+    #     minus withdrawals. 0 if they have no entries.
+    #     """
+    #     with self._sessions() as session:
+    #         return session.scalar(
+    #             select(func.coalesce(func.sum(Cash.amount_cents), 0))
+    #             .where(Cash.user_id == user_id)
+    #         )
+
+    # def cash_balance(self, user_id: int) -> int:
+    #     """
+    #     The cash the user has on hand, in cents: what they've put in, minus
+    #     what their trades cost (a sale's negative quantity adds its money back).
+    #     """
+    #     with self._sessions() as session:
+    #         trades_cost = session.scalar(
+    #             select(func.coalesce(
+    #                 func.sum(Ledger.share_quantity * Ledger.share_price_cents), 0
+    #             )).where(Ledger.user_id == user_id)
+    #         )
+    #     # Fractional shares make the cost a float; money is kept in whole cents
+    #     return self.cash_put_in(user_id) - round(trades_cost)
+
+    # def get_stock_ledger_by_user(self, user_id: int) -> list[Ledger]:
+    #     """All of the user's trades, oldest first."""
+    #     with self._sessions() as session:
+    #         return list(session.scalars(
+    #             select(Ledger).where(Ledger.user_id == user_id).order_by(Ledger.transaction_id)
+    #         ))
+
+    # def get_ticker_by_id(self, ticker_id: int) -> Ticker | None:
+    #     """The ticker with the given ID, or None if it doesn't exist."""
+    #     with self._sessions() as session:
+    #         return session.get(Ticker, ticker_id)
+
+    # def get_ticker_by_symbol(self, ticker: str) -> Ticker | None:
+    #     """The ticker with the given symbol (any case), or None if it doesn't exist."""
+    #     with self._sessions() as session:
+    #         return session.scalar(select(Ticker).where(Ticker.ticker == ticker.upper()))
+
+    def add_cash(self, user_id: int, amount_cents: int, note: str | None = None, timestamp: datetime | None = None) -> str:
         """
-        The money the user has put in, in cents: starting cash and deposits,
-        minus withdrawals. 0 if they have no entries.
+        Add cash to the user's account and return the cash ID.
         """
         with self._sessions() as session:
-            return session.scalar(
-                select(func.coalesce(func.sum(Cash.amount_cents), 0))
-                .where(Cash.user_id == user_id)
+            if timestamp is None:
+                timestamp = datetime.now(UTC)
+            cash = Cash(user_id=user_id, amount_cents=amount_cents, note=note, transaction_date=timestamp)
+            session.add(cash)
+            session.commit()
+            return str(cash.cash_id)
+
+    def add_ledger_entry(self, user_id: int, ticker_id: int, share_quantity: float, share_price_cents: int, price_history_id: int | None = None, transaction_date: datetime | None = None) -> str:
+        """
+        Add a ledger entry for the user and return the transaction ID.
+        """
+        with self._sessions() as session:
+            if transaction_date is None:
+                transaction_date = datetime.now(UTC)
+            ledger = Ledger(
+                user_id=user_id,
+                ticker_id=ticker_id,
+                share_quantity=share_quantity,
+                share_price_cents=share_price_cents,
+                price_history_id=price_history_id,
+                transaction_date=transaction_date
             )
+            session.add(ledger)
+            session.commit()
+            return str(ledger.transaction_id)
 
-    def cash_balance(self, user_id: int) -> int:
+    def add_price_history(self, ticker_id: int, price_cents: int, timestamp: datetime | None = None) -> str:
         """
-        The cash the user has on hand, in cents: what they've put in, minus
-        what their trades cost (a sale's negative quantity adds its money back).
+        Add a price history entry for the ticker and return the row ID.
         """
         with self._sessions() as session:
-            trades_cost = session.scalar(
-                select(func.coalesce(
-                    func.sum(Ledger.share_quantity * Ledger.share_price_cents), 0
-                )).where(Ledger.user_id == user_id)
+            if timestamp is None:
+                timestamp = datetime.now(UTC)
+            price_history = PriceHistory(
+                ticker_id=ticker_id,
+                price_cents=price_cents,
+                timestamp=timestamp
             )
-        # Fractional shares make the cost a float; money is kept in whole cents
-        return self.cash_put_in(user_id) - round(trades_cost)
+            session.add(price_history)
+            session.commit()
+            return str(price_history.row_id)
 
-    def get_stock_ledger_by_user(self, user_id: int) -> list[Ledger]:
-        """All of the user's trades, oldest first."""
+    def add_ticker(self, symbol: str) -> str:
+        """
+        Add a ticker to the database and return the ticker ID.
+        """
         with self._sessions() as session:
-            return list(session.scalars(
-                select(Ledger).where(Ledger.user_id == user_id).order_by(Ledger.transaction_id)
-            ))
-
-    def get_ticker_by_id(self, ticker_id: int) -> Ticker | None:
-        """The ticker with the given ID, or None if it doesn't exist."""
-        with self._sessions() as session:
-            return session.get(Ticker, ticker_id)
-
-    def get_ticker_by_symbol(self, ticker: str) -> Ticker | None:
-        """The ticker with the given symbol (any case), or None if it doesn't exist."""
-        with self._sessions() as session:
-            return session.scalar(select(Ticker).where(Ticker.ticker == ticker.upper()))
+            ticker = Ticker(ticker=symbol.upper())
+            session.add(ticker)
+            session.commit()
+            return str(ticker.ticker_id)

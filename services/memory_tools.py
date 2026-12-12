@@ -11,6 +11,7 @@ MessageService.rewrite_memory), which a small model does far more reliably
 in one go than through many small edits.
 """
 from __future__ import annotations
+from datetime import datetime, UTC
 
 from db.store import Store
 
@@ -19,7 +20,7 @@ MAX_FACT_LENGTH = 300
 
 # The tools MemoryTools offers. They're built per reply, so this is how
 # startup can list them before any reply exists.
-TOOL_NAMES = ("remember",)
+TOOL_NAMES = ("remember", "add_cash")
 
 
 def _fact(arguments: dict) -> str:
@@ -79,6 +80,31 @@ class MemoryTools:
                     "required": ["fact"],
                 },
             },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "add_cash",
+                "description": "Add cash to the user's account.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "amount": {
+                            "type": "integer",
+                            "description": "The amount of cash to add, in dollars.",
+                        },
+                        "note": {
+                            "type": "string",
+                            "description": "An optional note for the cash entry.",
+                        },
+                        "timestamp": {
+                            "type": "string",
+                            "description": "An optional timestamp for the cash entry.",
+                        },
+                    },
+                    "required": ["amount"],
+                },
+            },
         }]
 
     async def call(self, name: str, arguments: dict) -> str:
@@ -86,11 +112,39 @@ class MemoryTools:
         Runs the tool and returns its result as text. Anything wrong with the
         call comes back as text too, so the model can correct itself.
         """
-        if name not in TOOL_NAMES:
-            return f"Error: there's no memory tool called '{name}'."
+        # Each tool checks only its own arguments. A missing or wrong argument
+        # comes back as an error the model can read, never as an exception.
         try:
-            fact = _fact(arguments)
+            if name == "remember":
+                return self.remember(arguments)
+            if name == "add_cash":
+                return self.add_cash(arguments)
         except ValueError as e:
             return f"Error: {e}"
+        return f"Error: there's no memory tool called '{name}'."
+
+    def remember(self, arguments: dict) -> str:
+        fact = _fact(arguments)
         self.store.append_memory_fact(self.user_id, self.public, fact)
         return "Saved."
+
+    def add_cash(self, arguments: dict) -> str:
+        amount = arguments.get("amount")
+        # bool is a subclass of int, so rule it out explicitly
+        if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
+            raise ValueError(
+                "amount is missing or invalid: give a positive whole number of dollars, "
+                "e.g. 50 for $50."
+            )
+        note = arguments.get("note") or None
+        timestamp = None
+        if arguments.get("timestamp"):
+            try:
+                timestamp = datetime.fromisoformat(str(arguments["timestamp"]))
+            except ValueError:
+                raise ValueError("timestamp must be an ISO date and time, e.g. 2026-12-11T09:30:00.")
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=UTC)
+        self.store.add_cash(self.user_id, amount*100, note, timestamp)
+        return f"Added ${amount:,.2f}."
+
