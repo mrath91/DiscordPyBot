@@ -173,6 +173,78 @@ def _trade_tool(name: str, description: str) -> dict:
     }
 
 
+# Rows per code block in a Discord report. Each row is under 60 characters, so
+# a block stays well inside Discord's 2,000-character message limit.
+_REPORT_ROWS_PER_BLOCK = 25
+
+
+def _money(dollars: float, signed: bool = False) -> str:
+    """1234.5 -> "$1,234.50"; signed adds + or -: "+$1,234.50", "-$3.00"."""
+    sign = ("+" if dollars >= 0 else "-") if signed else ("-" if dollars < 0 else "")
+    return f"{sign}${abs(dollars):,.2f}"
+
+
+def _discord_report(rows: list[dict], totals: dict, missing: list[str]) -> list[str]:
+    """
+    The account summary as Discord messages, ready to post as they are: totals,
+    then positions, in code blocks, which Discord shows in a monospace font so
+    the columns line up. (Discord doesn't display markdown tables.) Long
+    position lists are split over several messages, each a complete block.
+    """
+    labels = [
+        ("Cash", _money(totals["cash"])),
+        ("Long value", _money(totals["long_value"])),
+        ("Short to cover", _money(totals["short_value_to_cover"])),
+        ("Unrealized P/L", _money(totals["unrealized_pl"], signed=True)),
+        ("Realized P/L", _money(totals["realized_pl"], signed=True)),
+        ("Total value", _money(totals["total_value"])),
+    ]
+    if "min_cash_to_buy_or_short" in totals:
+        labels.append(("Min cash to trade", _money(totals["min_cash_to_buy_or_short"])))
+    label_width = max(len(label) for label, _ in labels)
+    value_width = max(len(value) for _, value in labels)
+    summary = "\n".join(f"{label:<{label_width}}  {value:>{value_width}}" for label, value in labels)
+
+    time = datetime.now(UTC).strftime("%H:%M UTC")
+    messages = [f"**Account summary** (prices as of {time})\n```\n{summary}\n```"]
+
+    columns = ["", "Shares", "Avg", "Price", "Value", "P/L", "P/L %"]
+    for side, title in (("long", "Owned"), ("short", "Short")):
+        side_rows = [r for r in rows if r["side"] == side]
+        if not side_rows:
+            continue
+        cells = [columns] + [
+            [
+                r["symbol"],
+                f"{r['shares']:g}",
+                f"{r['avg_price']:,.2f}",
+                "n/a" if pd.isna(r["current_price"]) else f"{r['current_price']:,.2f}",
+                # A short's value is what it would cost to cover, shown as a positive amount
+                f"{abs(r['market_value']):,.2f}",
+                f"{r['unrealized_pl']:+,.2f}",
+                f"{r['unrealized_pct']:+.1f}%",
+            ]
+            for r in side_rows
+        ]
+        widths = [max(len(row[i]) for row in cells) for i in range(len(columns))]
+        lines = [
+            "  ".join(
+                cell.ljust(widths[i]) if i == 0 else cell.rjust(widths[i])
+                for i, cell in enumerate(row)
+            )
+            for row in cells
+        ]
+        header, body = lines[0], lines[1:]
+        for start in range(0, len(body), _REPORT_ROWS_PER_BLOCK):
+            chunk = body[start:start + _REPORT_ROWS_PER_BLOCK]
+            heading = f"**{title}**" if start == 0 else f"**{title}** (continued)"
+            messages.append(f"{heading}\n```\n{header}\n" + "\n".join(chunk) + "\n```")
+
+    if missing:
+        messages[-1] += f"\n_No current price for {', '.join(missing)}; counted at average price._"
+    return messages
+
+
 class MemoryTools:
     """
     The memory tool for one reply. Fits LLMService's Tools protocol
@@ -183,6 +255,9 @@ class MemoryTools:
         self.store = store
         self.user_id = user_id      # whose memory: the person being answered
         self.public = public        # False in DMs: private memory, only used in DMs
+        # Finished, Discord-ready reports to post after the model's reply, as is.
+        # The model only comments on them, so their layout never depends on it.
+        self.reports: list[str] = []
 
     def ollama_tools(self) -> list[dict]:
         """This toolset's tools, in the format Ollama's chat(tools=...) expects."""
@@ -517,6 +592,15 @@ class MemoryTools:
             parts.append(
                 f"No current price for {', '.join(missing)}: counted at avg_price in the totals."
             )
+
+        # Only the latest report is posted, even if the model asks twice
+        self.reports = _discord_report(rows, totals, missing)
+        parts.append(
+            "IMPORTANT: this full report, with every position and total, is posted to the user "
+            "automatically right after your reply. Don't repeat it: no tables, no list of "
+            "positions, no restating the totals. Reply with one or two sentences on what stands "
+            "out (e.g. the biggest gain or loss, or how the account is doing overall)."
+        )
         return "\n\n".join(parts)
 
     def _has_account(self) -> bool:
