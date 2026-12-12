@@ -11,6 +11,7 @@ MessageService.rewrite_memory), which a small model does far more reliably
 in one go than through many small edits.
 """
 from __future__ import annotations
+from datetime import datetime, UTC
 
 from db.store import Store
 
@@ -79,6 +80,31 @@ class MemoryTools:
                     "required": ["fact"],
                 },
             },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "add_cash",
+                "description": "Add cash to the user's account.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "amount_cents": {
+                            "type": "integer",
+                            "description": "The amount of cash to add, in cents.",
+                        },
+                        "note": {
+                            "type": "string",
+                            "description": "An optional note for the cash entry.",
+                        },
+                        "timestamp": {
+                            "type": "string",
+                            "description": "An optional timestamp for the cash entry.",
+                        },
+                    },
+                    "required": ["amount_cents"],
+                },
+            },
         }]
 
     async def call(self, name: str, arguments: dict) -> str:
@@ -92,5 +118,11 @@ class MemoryTools:
             fact = _fact(arguments)
         except ValueError as e:
             return f"Error: {e}"
-        self.store.append_memory_fact(self.user_id, self.public, fact)
-        return "Saved."
+        if name == "remember":
+            self.store.append_memory_fact(self.user_id, self.public, fact)
+            return "Saved."
+        if name == "add_cash":
+            self.store.add_cash(self.user_id, arguments["amount_cents"], arguments.get("note"), arguments.get("timestamp"))
+            return "Saved."
+        return "Could not find function."
+
