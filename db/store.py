@@ -336,8 +336,8 @@ class Store:
     def cash_balance(self, user_id: int) -> int:
         """
         The cash the user has on hand, in cents: the sum of their cash entries.
-        Purchases are deducted as cash entries (see record_purchase), so trades
-        must not be subtracted again here. 0 if they have no entries.
+        Every trade's cost or proceeds is a cash entry (see record_trade), so
+        trades must not be counted again here. 0 if they have no entries.
         """
         with self._sessions() as session:
             return session.scalar(
@@ -345,27 +345,31 @@ class Store:
                 .where(Cash.user_id == user_id)
             )
 
-    def record_purchase(
+    def record_trade(
         self,
         user_id: int,
         ticker_id: int,
         share_quantity: float,
         share_price_cents: int,
-        total_cents: int,
+        cash_cents: int,
         price_history_id: int | None = None,
         timestamp: datetime | None = None,
         note: str | None = None,
     ) -> int:
         """
-        Records a buy in one transaction: deducts total_cents from the user's
-        cash and adds the ledger entry. Either both are saved or neither is.
+        Records a trade in one transaction: the ledger entry and the cash it
+        moved. Either both are saved or neither is.
+
+        share_quantity is positive for buys (including covering a short) and
+        negative for sells (including shorting). cash_cents is the cash
+        change: negative when money is paid, positive when it's received.
         Returns the ledger entry's transaction ID.
         """
         if timestamp is None:
             timestamp = datetime.now(UTC)
         with self._sessions.begin() as session:
             session.add(Cash(
-                user_id=user_id, amount_cents=-total_cents, note=note, transaction_date=timestamp
+                user_id=user_id, amount_cents=cash_cents, note=note, transaction_date=timestamp
             ))
             ledger = Ledger(
                 user_id=user_id,
@@ -379,25 +383,22 @@ class Store:
             session.flush()     # assigns transaction_id before the commit
             return ledger.transaction_id
 
-    def get_holdings(self, user_id: int) -> list[tuple[str, float, int]]:
+    def get_trades(self, user_id: int) -> list[tuple[str, float, int]]:
         """
-        The user's current holdings, one per ticker, alphabetical:
-        (symbol, shares held, cost in cents). Cost is what the held shares were
-        bought for, i.e. the sum of each trade's quantity times its price.
-        Tickers whose shares add up to zero (all sold) are left out.
+        Every trade the user has made, oldest first: (symbol, share quantity,
+        price per share in cents). Quantities are signed like the ledger's.
+        Replaying them in order gives each position and its average cost.
         """
-        shares = func.sum(Ledger.share_quantity)
         with self._sessions() as session:
-            rows = session.execute(
-                select(Ticker.ticker, shares, func.sum(Ledger.share_quantity * Ledger.share_price_cents))
-                .join(Ticker, Ledger.ticker_id == Ticker.ticker_id)
-                .where(Ledger.user_id == user_id)
-                .group_by(Ticker.ticker_id)
-                .having(shares > 0)
-                .order_by(Ticker.ticker)
-            ).all()
-        # Fractional shares make the cost a float; money is kept in whole cents
-        return [(symbol, quantity, round(cost)) for symbol, quantity, cost in rows]
+            return [
+                (symbol, quantity, price)
+                for symbol, quantity, price in session.execute(
+                    select(Ticker.ticker, Ledger.share_quantity, Ledger.share_price_cents)
+                    .join(Ticker, Ledger.ticker_id == Ticker.ticker_id)
+                    .where(Ledger.user_id == user_id)
+                    .order_by(Ledger.transaction_id)
+                )
+            ]
 
     def get_cash(self, user_id: int) -> list[Cash]:
         """All of the user's cash entries, oldest first."""

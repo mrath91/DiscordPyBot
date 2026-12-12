@@ -18,6 +18,7 @@ class Ledger(Base):
     """
     One trade in a user's portfolio. Buys have a positive share_quantity and
     sells a negative one, so a holding is the sum of a ticker's quantities.
+    A negative holding is a short position: shares sold without owning them.
     """
 
     __tablename__ = "ledger"
