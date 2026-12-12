@@ -322,7 +322,7 @@ class Store:
         with self._sessions() as session:
             if timestamp is None:
                 timestamp = datetime.now(UTC)
-            cash = Cash(user_id=user_id, amount_cents=amount_cents, note=note, timestamp=timestamp)
+            cash = Cash(user_id=user_id, amount_cents=amount_cents, note=note, transaction_date=timestamp)
             session.add(cash)
             session.commit()
             return str(cash.cash_id)
