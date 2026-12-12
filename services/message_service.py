@@ -209,9 +209,16 @@ class MessageService:
         async with self._lock_for(channel.channel_id):
             # Show "Bot is typing..." until the reply has been sent
             async with message.channel.typing():
-                reply = await self.generate_reply(channel, user, msg)
+                reply, reports = await self.generate_reply(channel, user, msg)
                 sent = await send(reply)
-            self._save_reply(sent, reply, channel, user)
+                # Reports the tools built (e.g. the account summary) go out as is,
+                # after the reply, so their layout never depends on the model
+                for report in reports:
+                    await send(report)
+            # Only a placeholder for the report is saved: its numbers go out of
+            # date, and the model must look them up again rather than reuse them
+            saved = reply + ("\n[Posted the account report]" if reports else "")
+            self._save_reply(sent, saved, channel, user)
 
         # After the lock, so the next message in this channel doesn't wait
         self._extract_memories_if_needed(channel)
@@ -248,10 +255,12 @@ class MessageService:
         self._rewriting.add(key)
         self._run_in_background(self.rewrite_memory(user, public))
 
-    async def generate_reply(self, channel: Channel, user: User, msg: Msg) -> str:
+    async def generate_reply(self, channel: Channel, user: User, msg: Msg) -> tuple[str, list[str]]:
         """
         The bot's reply to the latest message in the channel, from the chat
         model, given the recent history and what it remembers about the user.
+        Also returns any finished reports the tools built while replying, to
+        be posted after the reply exactly as they are.
 
         The model gets its instructions plus the memory as the system message,
         and the history as one transcript (the format the prompt describes),
@@ -296,7 +305,7 @@ class MessageService:
         )
 
         names: set[str] = {m.author_name for m in history if not m.from_bot}
-        return strip_speaker_prefix(reply, names)
+        return strip_speaker_prefix(reply, names), memory_tools.reports
 
     # --- Background jobs -----------------------------------------------------
 
