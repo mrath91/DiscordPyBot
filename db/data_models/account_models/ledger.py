@@ -11,6 +11,7 @@ from db.data_models.base import Base
 if TYPE_CHECKING:            # for type hints only, so the files don't import each other
     from db.data_models.account_models.ticker import Ticker
     from db.data_models.chat_models.user import User
+    from db.data_models.account_models.price_history import PriceHistory
 
 
 class Ledger(Base):
@@ -33,7 +34,10 @@ class Ledger(Base):
     share_quantity: Mapped[float] = mapped_column()
     # The price per share at the time of the trade, in cents ($12.34 = 1234)
     share_price_cents: Mapped[int] = mapped_column()
+    # The price_history row that price came from, if any
+    price_history_id: Mapped[int | None] = mapped_column(ForeignKey("price_history.row_id"))
     transaction_date: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
 
     user: Mapped[User] = relationship(back_populates="ledger_entries")
+    price_history: Mapped[PriceHistory | None] = relationship(back_populates="ledger_entries")
     ticker: Mapped[Ticker] = relationship(back_populates="ledger_entries")
