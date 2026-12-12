@@ -22,7 +22,7 @@ MAX_FACT_LENGTH = 300
 
 # The tools MemoryTools offers. They're built per reply, so this is how
 # startup can list them before any reply exists.
-TOOL_NAMES = ("remember", "open_account", "buy_stock")
+TOOL_NAMES = ("remember", "open_account", "buy_stock", "account_summary")
 
 
 def _fact(arguments: dict) -> str:
@@ -67,6 +67,20 @@ def _get_share_price_cents(symbol: str) -> int | None:
         return None
     # round, not int: 150.29 * 100 is 15028.999... in floating point
     return round(float(price) * 100)
+
+
+def _dollars(cents: int) -> str:
+    """12345 -> "$123.45"; negative amounts as "-$123.45"."""
+    sign = "-" if cents < 0 else ""
+    return f"{sign}${abs(cents) / 100:,.2f}"
+
+
+def _change(value_cents: int, cost_cents: int) -> str:
+    """Gain or loss of value against cost, e.g. "+$12.00, +4.0%"."""
+    diff = value_cents - cost_cents
+    sign = "+" if diff >= 0 else "-"
+    percent = f", {sign}{abs(diff) / cost_cents:.1%}" if cost_cents else ""
+    return f"{sign}${abs(diff) / 100:,.2f}{percent}"
 
 
 class MemoryTools:
@@ -146,6 +160,18 @@ class MemoryTools:
                     "required": ["symbol", "share_quantity"],
                 },
             },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "account_summary",
+                "description": (
+                    "Look up the account of the person you're replying to: their cash, "
+                    "the stocks they hold with current prices and gains or losses, and "
+                    "the account's total value."
+                ),
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
         }]
 
     async def call(self, name: str, arguments: dict) -> str:
@@ -162,6 +188,8 @@ class MemoryTools:
                 return self.open_account(arguments)
             if name == "buy_stock":
                 return await self.buy_stock(arguments)
+            if name == "account_summary":
+                return await self.account_summary()
         except ValueError as e:
             return f"Error: {e}"
         return f"Error: there's no memory tool called '{name}'."
@@ -227,6 +255,49 @@ class MemoryTools:
             f"Bought {share_quantity} {symbol} at ${price_cents / 100:,.2f} for "
             f"${total_cents / 100:,.2f}. Cash left: ${(balance_cents - total_cents) / 100:,.2f}."
         )
+    
+    async def account_summary(self) -> str:
+        if not self._has_account():
+            return "The user doesn't have an account yet; open one first."
+        cash_cents = self.store.cash_balance(self.user_id)
+        holdings = self.store.get_holdings(self.user_id)
+        lines = [f"Cash: {_dollars(cash_cents)}"]
+        if not holdings:
+            lines.append("Holdings: none")
+            lines.append(f"Total value: {_dollars(cash_cents)}")
+            return "\n".join(lines)
+
+        # Every price at once, off the event loop: yfinance blocks while it fetches
+        prices = await asyncio.gather(*(
+            asyncio.to_thread(_get_share_price_cents, symbol) for symbol, _, _ in holdings
+        ))
+
+        lines.append("Holdings:")
+        value_cents = cost_cents = 0
+        missing: list[str] = []
+        for (symbol, shares, cost), price in zip(holdings, prices):
+            average = round(cost / shares)
+            if price is None:
+                # Can't value it, so it's left out of the totals rather than guessed
+                missing.append(symbol)
+                lines.append(
+                    f"- {symbol}: {shares:g} shares, average cost {_dollars(average)}, "
+                    f"current price unavailable"
+                )
+                continue
+            value = round(price * shares)
+            value_cents += value
+            cost_cents += cost
+            lines.append(
+                f"- {symbol}: {shares:g} shares at {_dollars(price)} = {_dollars(value)} "
+                f"(average cost {_dollars(average)}, {_change(value, cost)})"
+            )
+
+        lines.append(f"Stocks value: {_dollars(value_cents)} ({_change(value_cents, cost_cents)})")
+        lines.append(f"Total value: {_dollars(cash_cents + value_cents)}")
+        if missing:
+            lines.append(f"Not counted in the totals, price unavailable: {', '.join(missing)}")
+        return "\n".join(lines)
 
     def _has_account(self) -> bool:
         # Implementation for checking if the user has an account goes here

@@ -379,6 +379,26 @@ class Store:
             session.flush()     # assigns transaction_id before the commit
             return ledger.transaction_id
 
+    def get_holdings(self, user_id: int) -> list[tuple[str, float, int]]:
+        """
+        The user's current holdings, one per ticker, alphabetical:
+        (symbol, shares held, cost in cents). Cost is what the held shares were
+        bought for, i.e. the sum of each trade's quantity times its price.
+        Tickers whose shares add up to zero (all sold) are left out.
+        """
+        shares = func.sum(Ledger.share_quantity)
+        with self._sessions() as session:
+            rows = session.execute(
+                select(Ticker.ticker, shares, func.sum(Ledger.share_quantity * Ledger.share_price_cents))
+                .join(Ticker, Ledger.ticker_id == Ticker.ticker_id)
+                .where(Ledger.user_id == user_id)
+                .group_by(Ticker.ticker_id)
+                .having(shares > 0)
+                .order_by(Ticker.ticker)
+            ).all()
+        # Fractional shares make the cost a float; money is kept in whole cents
+        return [(symbol, quantity, round(cost)) for symbol, quantity, cost in rows]
+
     def get_cash(self, user_id: int) -> list[Cash]:
         """All of the user's cash entries, oldest first."""
         with self._sessions() as session:
