@@ -327,6 +327,13 @@ class Store:
             session.commit()
             return str(cash.cash_id)
 
+    def get_cash(self, user_id: int) -> list[Cash]:
+        """All of the user's cash entries, oldest first."""
+        with self._sessions() as session:
+            return list(session.scalars(
+                select(Cash).where(Cash.user_id == user_id).order_by(Cash.transaction_date)
+            ))
+
     def add_ledger_entry(self, user_id: int, ticker_id: int, share_quantity: float, share_price_cents: int, price_history_id: int | None = None, transaction_date: datetime | None = None) -> str:
         """
         Add a ledger entry for the user and return the transaction ID.

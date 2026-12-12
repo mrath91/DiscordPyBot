@@ -20,7 +20,7 @@ MAX_FACT_LENGTH = 300
 
 # The tools MemoryTools offers. They're built per reply, so this is how
 # startup can list them before any reply exists.
-TOOL_NAMES = ("remember", "add_cash")
+TOOL_NAMES = ("remember", "open_account")
 
 
 def _fact(arguments: dict) -> str:
@@ -84,25 +84,17 @@ class MemoryTools:
         {
             "type": "function",
             "function": {
-                "name": "add_cash",
-                "description": "Add cash to the user's account.",
+                "name": "open_account",
+                "description": "Open a new account for the user if they don't already have one.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "amount": {
-                            "type": "integer",
-                            "description": "The amount of cash to add, in dollars.",
-                        },
                         "note": {
                             "type": "string",
-                            "description": "An optional note for the cash entry.",
-                        },
-                        "timestamp": {
-                            "type": "string",
-                            "description": "An optional timestamp for the cash entry.",
+                            "description": "An optional note for the initial cash entry.",
                         },
                     },
-                    "required": ["amount"],
+                    "required": [],
                 },
             },
         }]
@@ -128,23 +120,18 @@ class MemoryTools:
         self.store.append_memory_fact(self.user_id, self.public, fact)
         return "Saved."
 
-    def add_cash(self, arguments: dict) -> str:
-        amount = arguments.get("amount")
-        # bool is a subclass of int, so rule it out explicitly
-        if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
-            raise ValueError(
-                "amount is missing or invalid: give a positive whole number of dollars, "
-                "e.g. 50 for $50."
-            )
-        note = arguments.get("note") or None
-        timestamp = None
-        if arguments.get("timestamp"):
-            try:
-                timestamp = datetime.fromisoformat(str(arguments["timestamp"]))
-            except ValueError:
-                raise ValueError("timestamp must be an ISO date and time, e.g. 2026-12-11T09:30:00.")
-            if timestamp.tzinfo is None:
-                timestamp = timestamp.replace(tzinfo=UTC)
-        self.store.add_cash(self.user_id, amount*100, note, timestamp)
-        return f"Added ${amount:,.2f}."
+    def open_account(self, arguments: dict) -> str:
+        # Implementation for opening an account goes here
+        if self._has_account():
+            return "Account already exists."
+        self.store.add_cash(self.user_id, 10000000, arguments.get("note"))
+        return "Account opened."
+    
+    
+    def _has_account(self) -> bool:
+        # Implementation for checking if the user has an account goes here
+        entries = self.store.get_cash(self.user_id)
+        return bool(entries)
+    
+
 
