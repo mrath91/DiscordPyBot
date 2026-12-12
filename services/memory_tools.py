@@ -109,8 +109,8 @@ class MemoryTools:
         try:
             if name == "remember":
                 return self.remember(arguments)
-            if name == "add_cash":
-                return self.add_cash(arguments)
+            if name == "open_account":
+                return self.open_account(arguments)
         except ValueError as e:
             return f"Error: {e}"
         return f"Error: there's no memory tool called '{name}'."
