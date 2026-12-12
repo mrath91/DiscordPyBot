@@ -11,7 +11,9 @@ MessageService.rewrite_memory), which a small model does far more reliably
 in one go than through many small edits.
 """
 from __future__ import annotations
+import asyncio
 from datetime import datetime, UTC
+import yfinance as yf
 
 from db.store import Store
 
@@ -20,7 +22,7 @@ MAX_FACT_LENGTH = 300
 
 # The tools MemoryTools offers. They're built per reply, so this is how
 # startup can list them before any reply exists.
-TOOL_NAMES = ("remember", "open_account")
+TOOL_NAMES = ("remember", "open_account", "buy_stock")
 
 
 def _fact(arguments: dict) -> str:
@@ -45,6 +47,28 @@ def clean_fact(text: str) -> str:
     return fact
 
 
+def _get_share_price_cents(symbol: str) -> int | None:
+    """
+    The latest price for symbol, in cents, or None if it can't be found.
+    Blocks while it fetches: call it with asyncio.to_thread from async code.
+    """
+    try:
+        ticker = yf.Ticker(symbol)
+        # Today's data; empty if the symbol is invalid (or, rarely, before the market opens)
+        data = ticker.history(period="1d")
+        if not data.empty:
+            price = float(data["Close"].iloc[-1])
+        else:
+            # Fallback: the regular market price from the ticker info
+            price = ticker.info.get("regularMarketPrice")
+    except Exception:
+        return None
+    if price is None or price <= 0:
+        return None
+    # round, not int: 150.29 * 100 is 15028.999... in floating point
+    return round(float(price) * 100)
+
+
 class MemoryTools:
     """
     The memory tool for one reply. Fits LLMService's Tools protocol
@@ -57,7 +81,7 @@ class MemoryTools:
         self.public = public        # False in DMs: private memory, only used in DMs
 
     def ollama_tools(self) -> list[dict]:
-        """The remember tool, in the format Ollama's chat(tools=...) expects."""
+        """This toolset's tools, in the format Ollama's chat(tools=...) expects."""
         # The model decides when to call a tool from its description alone
         return [{
             "type": "function",
@@ -97,6 +121,31 @@ class MemoryTools:
                     "required": [],
                 },
             },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "buy_stock",
+                "description": (
+                    "Buy shares of a stock for the person you're replying to, at the "
+                    "current market price, using their account's cash. They need an "
+                    "account first (open_account)."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "symbol": {
+                            "type": "string",
+                            "description": "The ticker symbol of the stock to buy, e.g. AAPL.",
+                        },
+                        "share_quantity": {
+                            "type": "integer",
+                            "description": "The number of shares to buy.",
+                        },
+                    },
+                    "required": ["symbol", "share_quantity"],
+                },
+            },
         }]
 
     async def call(self, name: str, arguments: dict) -> str:
@@ -111,6 +160,8 @@ class MemoryTools:
                 return self.remember(arguments)
             if name == "open_account":
                 return self.open_account(arguments)
+            if name == "buy_stock":
+                return await self.buy_stock(arguments)
         except ValueError as e:
             return f"Error: {e}"
         return f"Error: there's no memory tool called '{name}'."
@@ -126,8 +177,57 @@ class MemoryTools:
             return "Account already exists."
         self.store.add_cash(self.user_id, 10000000, arguments.get("note"))
         return "Account opened."
-    
-    
+
+    async def buy_stock(self, arguments: dict) -> str:
+        symbol = str(arguments.get("symbol") or "").strip().upper()
+        if not symbol:
+            raise ValueError("symbol is missing: give a ticker symbol, e.g. AAPL.")
+        share_quantity = arguments.get("share_quantity")
+        # bool is a subclass of int, and the model sometimes sends numbers as text
+        if (
+            isinstance(share_quantity, bool)
+            or not isinstance(share_quantity, (int, float))
+            or share_quantity <= 0
+        ):
+            raise ValueError("share_quantity must be a positive number of shares, e.g. 5.")
+
+        if not self._has_account():
+            return "The user doesn't have an account yet; open one first."
+
+        # The price comes before anything is saved, so a made-up symbol leaves no trace.
+        # yfinance blocks while it fetches, so it runs off the event loop.
+        price_cents = await asyncio.to_thread(_get_share_price_cents, symbol)
+        if price_cents is None:
+            return f"Couldn't get a price for {symbol}, so nothing was bought. Check the symbol."
+
+        timestamp = datetime.now(UTC)
+        ticker_id = self.store.get_or_create_ticker(symbol)
+        # A real price that was seen, so it's kept even if the buy is refused below
+        price_history_id = self.store.add_price_history(ticker_id, price_cents, timestamp)
+
+        total_cents = round(price_cents * share_quantity)
+        balance_cents = self.store.cash_balance(self.user_id)
+        if total_cents > balance_cents:
+            return (
+                f"Insufficient funds: {share_quantity} {symbol} at ${price_cents / 100:,.2f} "
+                f"costs ${total_cents / 100:,.2f}, but the user has ${balance_cents / 100:,.2f}."
+            )
+
+        self.store.record_purchase(
+            user_id=self.user_id,
+            ticker_id=ticker_id,
+            share_quantity=share_quantity,
+            share_price_cents=price_cents,
+            total_cents=total_cents,
+            price_history_id=price_history_id,
+            timestamp=timestamp,
+            note=f"Bought {share_quantity} {symbol}",
+        )
+        return (
+            f"Bought {share_quantity} {symbol} at ${price_cents / 100:,.2f} for "
+            f"${total_cents / 100:,.2f}. Cash left: ${(balance_cents - total_cents) / 100:,.2f}."
+        )
+
     def _has_account(self) -> bool:
         # Implementation for checking if the user has an account goes here
         entries = self.store.get_cash(self.user_id)

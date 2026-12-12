@@ -15,8 +15,8 @@ if TYPE_CHECKING:            # for type hints only, so the files don't import ea
 class Cash(Base):
     """
     Money moving into (+) or out of (−) a user's account: starting cash,
-    deposits, withdrawals, fees. Trades are in the ledger, so cash on hand is
-    the sum of these amounts minus what the user's trades cost.
+    deposits, withdrawals, fees, and what each purchase cost (recorded with
+    its ledger entry). Cash on hand is the sum of these amounts.
     """
 
     __tablename__ = "cash"
