@@ -315,7 +315,7 @@ class Store:
     #     with self._sessions() as session:
     #         return session.scalar(select(Ticker).where(Ticker.ticker == ticker.upper()))
 
-    def add_cash(self, user_id: int, amount_cents: int, note: str | None = None, timestamp: datetime | None = None) -> str:
+    def add_cash(self, user_id: int, amount_cents: int, note: str | None = None, timestamp: datetime | None = None) -> int:
         """
         Add cash to the user's account and return the cash ID.
         """
@@ -325,9 +325,89 @@ class Store:
             cash = Cash(user_id=user_id, amount_cents=amount_cents, note=note, transaction_date=timestamp)
             session.add(cash)
             session.commit()
-            return str(cash.cash_id)
+            return cash.cash_id
+    
+    def deduct_cash(self, user_id: int, amount_cents: int, note: str | None = None, timestamp: datetime | None = None) -> None:
+        """
+        Deduct cash from the user's account.
+        """
+        self.add_cash(user_id, -amount_cents, note=note, timestamp=timestamp)
 
-    def add_ledger_entry(self, user_id: int, ticker_id: int, share_quantity: float, share_price_cents: int, price_history_id: int | None = None, transaction_date: datetime | None = None) -> str:
+    def cash_balance(self, user_id: int) -> int:
+        """
+        The cash the user has on hand, in cents: the sum of their cash entries.
+        Every trade's cost or proceeds is a cash entry (see record_trade), so
+        trades must not be counted again here. 0 if they have no entries.
+        """
+        with self._sessions() as session:
+            return session.scalar(
+                select(func.coalesce(func.sum(Cash.amount_cents), 0))
+                .where(Cash.user_id == user_id)
+            )
+
+    def record_trade(
+        self,
+        user_id: int,
+        ticker_id: int,
+        share_quantity: float,
+        share_price_cents: int,
+        cash_cents: int,
+        price_history_id: int | None = None,
+        timestamp: datetime | None = None,
+        note: str | None = None,
+    ) -> int:
+        """
+        Records a trade in one transaction: the ledger entry and the cash it
+        moved. Either both are saved or neither is.
+
+        share_quantity is positive for buys (including covering a short) and
+        negative for sells (including shorting). cash_cents is the cash
+        change: negative when money is paid, positive when it's received.
+        Returns the ledger entry's transaction ID.
+        """
+        if timestamp is None:
+            timestamp = datetime.now(UTC)
+        with self._sessions.begin() as session:
+            session.add(Cash(
+                user_id=user_id, amount_cents=cash_cents, note=note, transaction_date=timestamp
+            ))
+            ledger = Ledger(
+                user_id=user_id,
+                ticker_id=ticker_id,
+                share_quantity=share_quantity,
+                share_price_cents=share_price_cents,
+                price_history_id=price_history_id,
+                transaction_date=timestamp,
+            )
+            session.add(ledger)
+            session.flush()     # assigns transaction_id before the commit
+            return ledger.transaction_id
+
+    def get_trades(self, user_id: int) -> list[tuple[str, float, int]]:
+        """
+        Every trade the user has made, oldest first: (symbol, share quantity,
+        price per share in cents). Quantities are signed like the ledger's.
+        Replaying them in order gives each position and its average cost.
+        """
+        with self._sessions() as session:
+            return [
+                (symbol, quantity, price)
+                for symbol, quantity, price in session.execute(
+                    select(Ticker.ticker, Ledger.share_quantity, Ledger.share_price_cents)
+                    .join(Ticker, Ledger.ticker_id == Ticker.ticker_id)
+                    .where(Ledger.user_id == user_id)
+                    .order_by(Ledger.transaction_id)
+                )
+            ]
+
+    def get_cash(self, user_id: int) -> list[Cash]:
+        """All of the user's cash entries, oldest first."""
+        with self._sessions() as session:
+            return list(session.scalars(
+                select(Cash).where(Cash.user_id == user_id).order_by(Cash.transaction_date)
+            ))
+
+    def add_ledger_entry(self, user_id: int, ticker_id: int, share_quantity: float, share_price_cents: int, price_history_id: int | None = None, transaction_date: datetime | None = None) -> int:
         """
         Add a ledger entry for the user and return the transaction ID.
         """
@@ -344,9 +424,9 @@ class Store:
             )
             session.add(ledger)
             session.commit()
-            return str(ledger.transaction_id)
+            return ledger.transaction_id
 
-    def add_price_history(self, ticker_id: int, price_cents: int, timestamp: datetime | None = None) -> str:
+    def add_price_history(self, ticker_id: int, price_cents: int, timestamp: datetime | None = None) -> int:
         """
         Add a price history entry for the ticker and return the row ID.
         """
@@ -360,14 +440,26 @@ class Store:
             )
             session.add(price_history)
             session.commit()
-            return str(price_history.row_id)
+            return price_history.row_id
 
-    def add_ticker(self, symbol: str) -> str:
+    def get_or_create_ticker(self, symbol: str) -> int:
         """
-        Add a ticker to the database and return the ticker ID.
+        Get a ticker by its symbol, or create it if it doesn't exist.
+        Returns the ticker ID.
         """
         with self._sessions() as session:
-            ticker = Ticker(ticker=symbol.upper())
-            session.add(ticker)
-            session.commit()
-            return str(ticker.ticker_id)
+            ticker = session.scalar(
+                select(Ticker).where(Ticker.ticker == symbol.upper())
+            )
+            if ticker is None:
+                ticker = Ticker(ticker=symbol.upper())
+                session.add(ticker)
+                session.commit()
+            return ticker.ticker_id
+
+    def get_ticker(self, symbol: str) -> Ticker | None:
+        """Get a ticker by its symbol, or None if it doesn't exist."""
+        with self._sessions() as session:
+            return session.scalar(
+                select(Ticker).where(Ticker.ticker == symbol.upper())
+            )      
