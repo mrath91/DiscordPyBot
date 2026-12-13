@@ -20,9 +20,10 @@ from discord import Message
 
 from db.data_models import Channel, Msg, User
 from db.store import Store
-from services.combined_tools import CombinedTools
 from services.llm_service import LLMService
-from services.memory_tools import MemoryTools, clean_fact, strip_account_lines
+from tools.account_tools import AccountTools
+from tools.combined_tools import CombinedTools
+from tools.memory_tools import MemoryTools, clean_fact, strip_account_lines
 from utils.transcript import format_transcript
 
 # A function that posts text to the channel and returns the sent message.
@@ -171,7 +172,7 @@ class MessageService:
         )
         return channel, user, msg
 
-    def _save_reply(self, sent: Message, reply: str, channel: Channel, user: User) -> Msg:
+    def _save_reply(self, sent: Message, reply: str, channel: Channel, user: User, exclude_from_memory: bool) -> Msg:
         """
         Saves the bot's reply. sent is the last piece posted (a long reply is
         split); reply is the full text, which is what gets saved.
@@ -190,6 +191,7 @@ class MessageService:
             from_bot=True,
             reply_to_id=user.user_id,
             sent_at=sent.created_at,
+            exclude_from_memory=exclude_from_memory,
         )
 
     # --- Handling a message --------------------------------------------------
@@ -209,7 +211,10 @@ class MessageService:
         async with self._lock_for(channel.channel_id):
             # Show "Bot is typing..." until the reply has been sent
             async with message.channel.typing():
-                reply, reports = await self.generate_reply(channel, user, msg)
+                reply, reports, mem_exclude = await self.generate_reply(channel, user, msg)
+                # An account tool ran: keep the incoming message out of memory too
+                if mem_exclude:
+                    self.store.mem_exclude_true(msg.discord_id)
                 sent = await send(reply)
                 # Reports the tools built (e.g. the account summary) go out as is,
                 # after the reply, so their layout never depends on the model
@@ -218,7 +223,7 @@ class MessageService:
             # Only a placeholder for the report is saved: its numbers go out of
             # date, and the model must look them up again rather than reuse them
             saved = reply + ("\n[Posted the account report]" if reports else "")
-            self._save_reply(sent, saved, channel, user)
+            self._save_reply(sent, saved, channel, user, mem_exclude)
 
         # After the lock, so the next message in this channel doesn't wait
         self._extract_memories_if_needed(channel)
@@ -293,11 +298,13 @@ class MessageService:
             f"Write your reply to {latest.author_name}."
         )
 
-        # The chat model's own tools (the MCP server's), plus the memory tool
-        # bound to this person and this kind of memory. Built here, for this
-        # reply only, so the model can never choose whose memory it writes.
+        # The chat model's own tools (stocks, time, NFL), plus the memory tool
+        # bound to this person and this kind of memory, and the account tools
+        # bound to this person. Built here, for this reply only, so the model
+        # can never choose whose memory it writes or whose account it trades in.
         memory_tools = MemoryTools(self.store, user.user_id, public=not channel.is_dm)
-        tools = CombinedTools(self.chat_llm.tools, memory_tools)
+        account_tools = AccountTools(self.store, user.user_id)
+        tools = CombinedTools(self.chat_llm.tools, memory_tools, account_tools)
 
         reply = await self.chat_llm.chat(
             [
@@ -308,7 +315,7 @@ class MessageService:
         )
 
         names: set[str] = {m.author_name for m in history if not m.from_bot}
-        return strip_speaker_prefix(reply, names), memory_tools.reports
+        return strip_speaker_prefix(reply, names), account_tools.reports, account_tools.mem_exclude
 
     # --- Background jobs -----------------------------------------------------
 
@@ -330,13 +337,16 @@ class MessageService:
             if not batch:
                 return
             public = not channel.is_dm
+            # Excluded messages (e.g. trading-account talk) are never read for
+            # facts, but the cursor still moves past them below
+            readable = [m for m in batch if not m.exclude_from_memory]
             # Each person once, in the order they first spoke
-            author_ids = list(dict.fromkeys(m.author_id for m in batch if not m.from_bot))
+            author_ids = list(dict.fromkeys(m.author_id for m in readable if not m.from_bot))
 
             failed = False
             for author_id in author_ids:
                 try:
-                    await self._extract_for(author_id, batch, public)
+                    await self._extract_for(author_id, readable, public)
                 except Exception:
                     failed = True
                     print(f"Memory extraction for user {author_id} failed:")

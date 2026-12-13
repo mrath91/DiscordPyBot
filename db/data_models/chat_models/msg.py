@@ -35,6 +35,8 @@ class Msg(Base):
     reply_to_id: Mapped[int | None] = mapped_column(ForeignKey("users.user_id"))
     # Stored in UTC. SQLite drops the timezone, so it reads back without one.
     sent_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(UTC))
+    # True for messages memory extraction must skip (e.g. trading-account talk)
+    exclude_from_memory: Mapped[bool] = mapped_column(default=False)
 
     channel: Mapped[Channel] = relationship(back_populates="messages")
     # Two foreign keys point at users, so each relationship names its column

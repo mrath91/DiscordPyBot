@@ -1,6 +1,6 @@
 """
-Several sets of tools offered to the model as one, e.g. the MCP server's
-stock tools plus one reply's memory tools.
+Several sets of tools offered to the model as one, e.g. the shared stock
+tools plus one reply's memory tools.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ class CombinedTools:
     """
 
     def __init__(self, *toolsets: Tools | None) -> None:
-        # None is skipped, so an optional toolset (e.g. no MCP server) can be passed as is
+        # None is skipped, so an optional toolset (e.g. an LLM with no tools) can be passed as is
         self._toolsets = [toolset for toolset in toolsets if toolset is not None]
         # Which toolset each tool name belongs to. If two offer the same name,
         # the first one passed in wins.

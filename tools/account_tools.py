@@ -1,125 +1,33 @@
 """
-The tool the chat model calls to remember things about the person it's talking to.
+The tools the chat model calls to run the play-money trading account of the
+person it's talking to: open it, buy, sell, short and cover stocks, and look
+up its summary.
 
-Built fresh for every reply, bound to that reply's user and to public or
-private memory. The model only ever supplies the fact, never whose memory it
-is, so it can't write to anyone else's.
-
-The model only adds facts. Merging them into the summary, fixing what has
-changed and dropping what's stale is the rewrite's job (see
-MessageService.rewrite_memory), which a small model does far more reliably
-in one go than through many small edits.
+Built fresh for every reply, bound to that reply's user. The model only ever
+supplies the trade, never whose account it is, so it can't trade in anyone
+else's.
 """
 from __future__ import annotations
 import asyncio
 import math
-import re
 from dataclasses import dataclass
 from datetime import datetime, UTC
 
 import pandas as pd
-import yfinance as yf
 
 from db.store import Store
+from tools.stock_tools import get_share_price_cents
 
-# Longest fact the model may save: one fact, not a summary
-MAX_FACT_LENGTH = 300
-
-# The tools MemoryTools offers. They're built per reply, so this is how
+# The tools AccountTools offers. They're built per reply, so this is how
 # startup can list them before any reply exists.
 TOOL_NAMES = (
-    "remember", "open_account", "buy_stock", "sell_stock", "short_stock", "cover_short",
-    "account_summary",
+    "open_account", "buy_stock", "sell_stock", "short_stock", "cover_short", "account_summary",
 )
 
 # Opening or adding to a position needs cash of at least this many times the
 # current value of all short positions (Reg T initial margin: the short sale's
 # proceeds plus 50%). That caps shorts at about twice the account's equity.
 SHORT_MARGIN = 1.5
-
-
-def _fact(arguments: dict) -> str:
-    """The fact argument, checked. Raises ValueError with a message for the model."""
-    return clean_fact(str(arguments.get("fact") or ""))
-
-
-# What trading-account data looks like in a fact. The account keeps its own
-# records, and memory must never hold a copy: it goes stale at once, and the
-# model would quote it instead of looking it up. A general interest in
-# investing ("Into stock trading", "Follows Tesla news") doesn't match.
-_ACCOUNT_PATTERNS = [re.compile(pattern, re.IGNORECASE) for pattern in (
-    r"\b[\d,.]+\s+shares?\b",                              # "50 shares of MSFT"
-    r"\bshort(ed|ing)\b|\bshort (position|sale|sell)|\bcover(ed|ing)?\b.{0,20}\bshort",
-    r"\bportfolio\b",
-    r"\b(trading|brokerage|investment|play[- ]?money|paper|stock) account\b",
-    r"\baccount (balance|value|summary|total)\b",
-    r"\b(cash|account) balance\b",
-    r"\$[\d,.]+[kmb]?\b.{0,25}\b(in )?cash\b",                  # "$38,100 in cash"
-    r"\b(un)?realized\b|\bP\s?[/&]\s?L\b|\bprofit and loss\b",
-    r"\b(long|short|stock|open) positions?\b",
-    r"\bholdings?\b",
-    r"\b(bought|buys?|buying|sold|sells?|selling|owns?|holds?|invested)\b.{0,30}\b(stocks?|shares?|ETFs?)\b",
-)]
-# A trade written with a ticker: "Bought 50 MSFT", "Sold 10 shares of TSLA".
-# Checked case-sensitively, since tickers are capitals.
-_TICKER_TRADE = re.compile(
-    r"\b(?i:bought|buy|buys|sold|sell|sells|short|shorted|covered|owns|holds)\b\s+[\d,.]+\s+"
-    r"(?i:shares?\s+of\s+)?[A-Z]{1,5}\b"
-)
-
-
-def is_account_fact(text: str) -> bool:
-    """Whether text is about the user's trading account, which memory never keeps."""
-    return bool(_TICKER_TRADE.search(text)) or any(p.search(text) for p in _ACCOUNT_PATTERNS)
-
-
-def strip_account_lines(text: str) -> str:
-    """text without any line that's about the trading account (for summaries)."""
-    return "\n".join(line for line in text.splitlines() if not is_account_fact(line))
-
-
-def clean_fact(text: str) -> str:
-    """
-    One fact, ready to save as a "- " bullet: a leading bullet and any
-    newlines are dropped. Raises ValueError if it's empty or too long.
-    Shared by the remember tool and memory extraction, so both save facts
-    the same way.
-    """
-    fact = " ".join(text.strip().lstrip("-*• ").split())
-    if not fact:
-        raise ValueError("fact is missing or empty.")
-    if is_account_fact(fact):
-        raise ValueError(
-            "that's trading account data, which is never saved to memory: the account "
-            "keeps its own records. Don't save it; use account_summary when you need it."
-        )
-    if len(fact) > MAX_FACT_LENGTH:
-        raise ValueError(
-            f"fact is {len(fact)} characters; keep it to one fact, under {MAX_FACT_LENGTH}."
-        )
-    return fact
-
-
-def _get_share_price_cents(symbol: str) -> int | None:
-    """
-    The latest price for symbol, in cents, or None if it can't be found.
-    Blocks while it fetches: call it with asyncio.to_thread from async code.
-    """
-    try:
-        ticker = yf.Ticker(symbol)
-        # Today's data; empty if the symbol is invalid (or, rarely, before the market opens)
-        data = ticker.history(period="1d")
-        if not data.empty:
-            price = float(data["Close"].iloc[-1])
-        else:
-            # Fallback: the regular market price from the ticker info
-            price = ticker.info.get("regularMarketPrice")
-    except Exception:
-        return None
-    if price is None or price <= 0:
-        return None
-    # round, not int: 150.29 * 100 is 15028.999... in floating point
-    return round(float(price) * 100)
 
 
 def _dollars(cents: int) -> str:
@@ -286,46 +194,25 @@ def _discord_report(rows: list[dict], totals: dict, missing: list[str]) -> list[
     return messages
 
 
-class MemoryTools:
+class AccountTools:
     """
-    The memory tool for one reply. Fits LLMService's Tools protocol
-    (ollama_tools + call), like MCPService does.
+    The trading-account tools for one reply. Fits LLMService's Tools protocol
+    (ollama_tools + call), like every toolset in tools/.
     """
 
-    def __init__(self, store: Store, user_id: int, public: bool) -> None:
+    def __init__(self, store: Store, user_id: int) -> None:
         self.store = store
-        self.user_id = user_id      # whose memory: the person being answered
-        self.public = public        # False in DMs: private memory, only used in DMs
+        self.user_id = user_id      # whose account: the person being answered
         # Finished, Discord-ready reports to post after the model's reply, as is.
         # The model only comments on them, so their layout never depends on it.
         self.reports: list[str] = []
+        # Set once any account tool runs, so the exchange is kept out of memory
+        self.mem_exclude = False
 
     def ollama_tools(self) -> list[dict]:
         """This toolset's tools, in the format Ollama's chat(tools=...) expects."""
         # The model decides when to call a tool from its description alone
         return [{
-            "type": "function",
-            "function": {
-                "name": "remember",
-                "description": (
-                    "Save something new and lasting about the person you're replying "
-                    "to: their job, a preference, someone in their life, a plan, or a "
-                    "change to something you remember (e.g. 'Moved from Denver to "
-                    "Austin'). Not small talk, and not what you already remember."
-                ),
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "fact": {
-                            "type": "string",
-                            "description": "One short, specific line, e.g. 'Works night shifts as a nurse'.",
-                        },
-                    },
-                    "required": ["fact"],
-                },
-            },
-        },
-        {
             "type": "function",
             "function": {
                 "name": "open_account",
@@ -386,8 +273,6 @@ class MemoryTools:
         # Each tool checks only its own arguments. A missing or wrong argument
         # comes back as an error the model can read, never as an exception.
         try:
-            if name == "remember":
-                return self.remember(arguments)
             if name == "open_account":
                 return self.open_account(arguments)
             if name in _TRADES:
@@ -396,14 +281,11 @@ class MemoryTools:
                 return await self.account_summary()
         except ValueError as e:
             return f"Error: {e}"
-        return f"Error: there's no memory tool called '{name}'."
-
-    def remember(self, arguments: dict) -> str:
-        fact = _fact(arguments)
-        self.store.append_memory_fact(self.user_id, self.public, fact)
-        return "Saved."
+        return f"Error: there's no account tool called '{name}'."
 
     def open_account(self, arguments: dict) -> str:
+        # Exclude account info from memory
+        self.mem_exclude = True
         # Implementation for opening an account goes here
         if self._has_account():
             return "Account already exists."
@@ -412,6 +294,8 @@ class MemoryTools:
 
     async def trade(self, kind: str, arguments: dict) -> str:
         """Runs one of the trading tools: buy_stock, sell_stock, short_stock, cover_short."""
+        # Exclude account info from memory
+        self.mem_exclude = True
         rule = _TRADES[kind]
         symbol = str(arguments.get("symbol") or "").strip().upper()
         if not symbol:
@@ -443,7 +327,7 @@ class MemoryTools:
 
         # The price comes before anything is saved, so a made-up symbol leaves no trace.
         # yfinance blocks while it fetches, so it runs off the event loop.
-        price = await asyncio.to_thread(_get_share_price_cents, symbol)
+        price = await asyncio.to_thread(get_share_price_cents, symbol)
         if price is None:
             return f"Couldn't get a price for {symbol}, so nothing was traded. Check the symbol."
 
@@ -512,7 +396,7 @@ class MemoryTools:
         # can't be had, the average price they were shorted at stands in.
         others = [p for p in positions.values() if p.shares < 0 and p.symbol != symbol]
         prices = await asyncio.gather(*(
-            asyncio.to_thread(_get_share_price_cents, p.symbol) for p in others
+            asyncio.to_thread(get_share_price_cents, p.symbol) for p in others
         ))
         other_shorts = sum(
             -p.shares * (current if current is not None else p.average_cents)
@@ -556,6 +440,8 @@ class MemoryTools:
         The account as two tables the model can read reliably: one row per
         open position, then the account's totals. Amounts are in dollars.
         """
+        # Exclude account info from memory
+        self.mem_exclude = True
         if not self._has_account():
             return "The user doesn't have an account yet; open one first."
         cash = self.store.cash_balance(self.user_id)
@@ -565,7 +451,7 @@ class MemoryTools:
 
         # Every price at once, off the event loop: yfinance blocks while it fetches
         prices = await asyncio.gather(*(
-            asyncio.to_thread(_get_share_price_cents, p.symbol) for p in open_positions
+            asyncio.to_thread(get_share_price_cents, p.symbol) for p in open_positions
         ))
 
         rows = []
@@ -655,6 +541,3 @@ class MemoryTools:
         # Implementation for checking if the user has an account goes here
         entries = self.store.get_cash(self.user_id)
         return bool(entries)
-    
-
-

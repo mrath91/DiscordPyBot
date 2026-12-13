@@ -7,9 +7,9 @@ from ollama import AsyncClient
 
 class Tools(Protocol):
     """
-    Anything that can offer tools to the model and run them. MCPService fits;
-    so does a small fake in tests. LLMService only needs these two methods,
-    so it never has to know about MCP.
+    Anything that can offer tools to the model and run them: every toolset
+    in tools/ fits, and so does a small fake in tests. LLMService only needs
+    these two methods, so it never has to know what the tools do.
     """
 
     def ollama_tools(self) -> list[dict]: ...

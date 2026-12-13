@@ -1,11 +1,11 @@
 # DiscordPyBot
 
-A Discord chatbot that runs on a local [Ollama](https://ollama.com) model. It remembers each person it talks to, and it can call tools (stock prices, NFL standings, the time) through an MCP server.
+A Discord chatbot that runs on a local [Ollama](https://ollama.com) model. It remembers each person it talks to, and it can call tools for stock prices, NFL standings and the time.
 
 - **Local model.** Every reply comes from a model running on your machine. No hosted LLM API is used.
 - **Per-user memory.** The bot saves lasting facts about the people in its conversations, both while it replies and from a background read of each channel's messages, and keeps them merged into a summary per person. It uses that memory in later replies.
 - **Separate public and private memory.** Facts learned in server channels go into a person's public memory. Facts learned in DMs go into their private memory, and the bot only uses private memory in DMs.
-- **Tools.** The chat model can call tools served by `mcp_server/`: current and historical stock prices, stock comparisons, NFL standings, and the time in any timezone. It's told to check a tool before answering anything that changes, rather than guessing.
+- **Tools.** The chat model can call tools in `tools/`: current and historical stock prices, stock comparisons, NFL standings, and the time in any timezone. It's told to check a tool before answering anything that changes, rather than guessing.
 
 ## Requirements
 
@@ -42,7 +42,7 @@ From the project folder:
 python .
 ```
 
-This starts the MCP tool server, prints its tools and the memory tools, and connects to Discord. Stop it with Ctrl+C.
+This prints the tools the chat model can call, opens the database, and connects to Discord. Stop it with Ctrl+C.
 
 ## When the bot replies
 
@@ -111,11 +111,14 @@ db/
 services/
   message_service.py Handles each message: saves it, replies, saves the reply
   llm_service.py     Calls an Ollama model, running any tools it asks for
+tools/
+  stock_tools.py     Stock prices, history and comparisons (shared by every reply)
+  time_tools.py      The current time in any timezone (shared)
+  nfl_tools.py       NFL standings (shared)
   memory_tools.py    The remember tool, bound to one person
+  account_tools.py   The trading-account tools, bound to one person
   combined_tools.py  Offers several sets of tools to the model as one
-  mcp_service.py     Starts the MCP server and calls its tools
 utils/               Small helpers: the transcript format, the channel history scraper
-mcp_server/          The MCP tool server, run as a subprocess
 prompts/             The models' instructions, as markdown
 ```
 
@@ -123,38 +126,23 @@ prompts/             The models' instructions, as markdown
 
 ## Adding tools
 
-All tool files share the one server created in `mcp_server/server.py`. To add a tool file:
+Every tool lives in `tools/`, as a class with two methods:
 
-1. Create `mcp_server/<name>_tools.py`:
-   ```python
-   from mcp_server.server import mcp
+- `ollama_tools()` returns the tools' definitions. The model decides when to call a tool from its description alone, so write it for the model.
+- `call(name, arguments)` runs one and returns its result as text. Return errors as text too (e.g. `"Error: symbol is missing"`), so the model can correct itself; never raise.
 
-   @mcp.tool()
-   def my_tool(arg: str) -> str:
-       """What the tool does. The model reads this to decide when to call it."""
-       ...
-   ```
-2. Import it in `mcp_server/__main__.py`:
-   ```python
-   import mcp_server.<name>_tools
-   ```
+Copy `tools/time_tools.py` for a small example. Then decide where the class is created:
 
-On the next start, the new tools are listed and the chat model can use them.
-
-### MCP server or `services/`?
-
-Put a tool in the MCP server only if every argument can safely come from the model. The server runs in a separate process and never knows who sent the message, so a tool there can't tell whose data it's touching.
-
-| Kind of tool | Where | Examples |
+| Kind of tool | Where it's created | Examples |
 |---|---|---|
-| Public or shared data, no user involved | `mcp_server/` | Stock prices, NFL standings, the time |
-| Reads or writes one person's data | `services/`, built per reply and bound to that person | `remember` (memory); cash and ledger tools |
+| Public or shared data, no user involved | Once, in `__main__.py`'s `CombinedTools(...)` | Stock prices, NFL standings, the time |
+| Reads or writes one person's data | Per reply, in `MessageService.generate_reply`, with that person's user ID | `remember` (memory); account and trading tools |
 
-A per-user tool is a class like `MemoryTools` in `services/memory_tools.py`: it's created with the user's ID and has `ollama_tools()` and `call()`. Add it to the `CombinedTools(...)` call in `MessageService` so the model sees it alongside the MCP tools. Database queries go in `db/store.py` as `Store` methods, not in the tool itself.
+A per-user tool takes the user's ID when it's created, and the model never supplies it, so it can't touch anyone else's data. Database queries go in `db/store.py` as `Store` methods, not in the tool itself.
 
-- **Don't print to stdout in tool files.** The bot talks to the server through stdout. Use `logging`, or `print(..., file=sys.stderr)`.
-- **Tool names must be unique** across all tool files.
-- **Use `async def` for slow tools**, such as network calls, so they don't hold up the server.
+- **Tool names must be unique** across all toolsets. If two share a name, the first one passed to `CombinedTools` wins.
+- **Run blocking calls off the event loop** with `asyncio.to_thread`, e.g. network fetches like `yfinance`. Otherwise the whole bot, Discord included, waits for them.
+- **Add each tool's name to the file's `TOOL_NAMES`**, which startup prints.
 
 ## Troubleshooting
 
