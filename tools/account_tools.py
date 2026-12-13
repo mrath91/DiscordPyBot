@@ -199,12 +199,11 @@ class AccountTools:
     def __init__(
         self, store: Store, user_id: int, starting_cash_cents: int, short_margin: float,
     ) -> None:
-        if short_margin <= 1:
-            raise ValueError(f"short_margin ({short_margin}) must be over 1")
         self.store = store
         self.user_id = user_id      # whose account: the person being answered
         self.starting_cash_cents = starting_cash_cents  # what a new account starts with
-        # Cash needed before buying or shorting, as a multiple of all short positions' value
+        # Cash needed before buying or shorting, as a multiple of all short
+        # positions' value. Over 1: AccountService checks it at startup.
         self.short_margin = short_margin
         # Finished, Discord-ready reports to post after the model's reply, as is.
         # The model only comments on them, so their layout never depends on it.

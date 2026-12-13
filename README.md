@@ -114,6 +114,7 @@ db/
 services/
   message_service.py Handles each message: saves it, replies, saves the reply
   memory_service.py  Keeps memory up to date: fact extraction and summary rewrites, in the background
+  account_service.py The trading game's rules, and the per-reply account tools built from them
   llm_service.py     Calls an Ollama model, running any tools it asks for
 tools/
   stock_tools.py     Stock prices, history and comparisons (shared by every reply)
@@ -140,7 +141,7 @@ Copy `tools/time_tools.py` for a small example. Then decide where the class is c
 | Kind of tool | Where it's created | Examples |
 |---|---|---|
 | Public or shared data, no user involved | Once, in `__main__.py`'s `CombinedTools(...)` | Stock prices, NFL standings, the time |
-| Reads or writes one person's data | Per reply, with that person's user ID: in `MessageService.generate_reply`, or for memory in `MemoryService.tools_for` | `remember` (memory); account and trading tools |
+| Reads or writes one person's data | Per reply, with that person's user ID: in a service's `tools_for`, like `MemoryService.tools_for` and `AccountService.tools_for` | `remember` (memory); account and trading tools |
 
 A per-user tool takes the user's ID when it's created, and the model never supplies it, so it can't touch anyone else's data. Database queries go in `db/store.py` as `Store` methods, not in the tool itself.
 

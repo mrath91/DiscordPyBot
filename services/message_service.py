@@ -17,9 +17,9 @@ from discord import Message
 
 from db.data_models import Channel, Msg, User
 from db.store import Store
+from services.account_service import AccountService
 from services.llm_service import LLMService
 from services.memory_service import MemoryService
-from tools.account_tools import AccountTools
 from tools.combined_tools import CombinedTools
 from utils.transcript import format_transcript
 
@@ -57,19 +57,16 @@ class MessageService:
         store: Store,
         chat_llm: LLMService,
         memory: MemoryService,
+        accounts: AccountService,
         chat_prompt: str,
         max_history: int = 50,
-        starting_cash_cents: int = 10_000_000,
-        short_margin: float = 1.5,
     ) -> None:
         self.store = store
         self.chat_llm = chat_llm
         self.memory = memory                # keeps each person's memory up to date
+        self.accounts = accounts            # the trading game's rules and tools
         self.chat_prompt = chat_prompt      # instructions for the chat model (prompts/general_chat.md)
         self.max_history = max_history      # how many recent messages the model sees
-        # Handed to each reply's AccountTools: a new account's cash, and the short margin
-        self.starting_cash_cents = starting_cash_cents
-        self.short_margin = short_margin
         # One lock per channel, so messages in a channel are handled one at a
         # time, in order, while different channels don't wait on each other.
         self._locks: dict[int, asyncio.Lock] = {}
@@ -177,9 +174,8 @@ class MessageService:
         """
         instructions = self.chat_prompt.format(
             current_date=datetime.datetime.now(),
-            # The account rules, from config, so the prompt always matches what the tools enforce
-            starting_cash=f"${self.starting_cash_cents / 100:,.0f}",
-            short_margin=f"{self.short_margin:.0%}",
+            # The account rules, so the prompt always matches what the tools enforce
+            **self.accounts.prompt_values(),
         )
 
         # Private memory comes from DMs, so it's only used in DMs
@@ -209,10 +205,7 @@ class MessageService:
         # bound to this person. Built here, for this reply only, so the model
         # can never choose whose memory it writes or whose account it trades in.
         memory_tools = self.memory.tools_for(user.user_id, public=not channel.is_dm)
-        account_tools = AccountTools(
-            self.store, user.user_id,
-            starting_cash_cents=self.starting_cash_cents, short_margin=self.short_margin,
-        )
+        account_tools = self.accounts.tools_for(user.user_id)
         tools = CombinedTools(self.chat_llm.tools, memory_tools, account_tools)
 
         reply = await self.chat_llm.chat(

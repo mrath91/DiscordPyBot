@@ -12,6 +12,7 @@ import discord
 import config
 from bot import Bot
 from db.store import create_db_engine, Store
+from services.account_service import AccountService
 from services.llm_service import LLMService
 from services.memory_service import MemoryService
 from services.message_service import MessageService
@@ -59,14 +60,18 @@ async def run() -> None:
             extract_batch=config.MEMORY_EXTRACT_BATCH,
             max_fact_length=config.MEMORY_MAX_FACT_CHARS,
         )
+        accounts = AccountService(
+            store,
+            starting_cash_cents=config.ACCOUNT_STARTING_CASH_CENTS,
+            short_margin=config.ACCOUNT_SHORT_MARGIN,
+        )
         service = MessageService(
             store,
             chat_llm,
             memory,
+            accounts,
             chat_prompt=(config.PROMPT_DIR / "general_chat.md").read_text(encoding="utf-8"),
             max_history=config.MAX_MESSAGE_HISTORY,
-            starting_cash_cents=config.ACCOUNT_STARTING_CASH_CENTS,
-            short_margin=config.ACCOUNT_SHORT_MARGIN,
         )
         bot = Bot(
             handler=service.handle,
