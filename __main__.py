@@ -12,23 +12,26 @@ import discord
 import config
 from bot import Bot
 from db.store import create_db_engine, Store
+from services.account_service import AccountService
 from services.llm_service import LLMService
-from services.mcp_service import MCPService
-from services.memory_tools import TOOL_NAMES as MEMORY_TOOL_NAMES
+from services.memory_service import MemoryService
 from services.message_service import MessageService
+from tools.account_tools import TOOL_NAMES as ACCOUNT_TOOL_NAMES
+from tools.combined_tools import CombinedTools
+from tools.memory_tools import TOOL_NAMES as MEMORY_TOOL_NAMES
+from tools.nfl_tools import NFLTools
+from tools.stock_tools import StockTools
+from tools.time_tools import TimeTools
 
 
 async def run() -> None:
-    # Start the MCP server as a subprocess. It stays up while the bot
-    # runs and is shut down when this block exits (including on Ctrl+C).
-    async with MCPService("mcp_server", cwd=config.PROJECT_DIR) as tools:
-        print(f"MCP tools: {', '.join(t.name for t in tools.tools)}")
-        # Not from the MCP server: added to each reply, bound to the person answered
-        print(f"Memory tools (per reply): {', '.join(MEMORY_TOOL_NAMES)}")
-        await run_bot(tools)
+    # Tools with no user involved: one set, shared by every reply
+    tools = CombinedTools(StockTools(), TimeTools(), NFLTools())
+    print(f"Tools: {', '.join(t['function']['name'] for t in tools.ollama_tools())}")
+    # Added to each reply, bound to the person answered
+    print(f"Memory tools (per reply): {', '.join(MEMORY_TOOL_NAMES)}")
+    print(f"Account tools (per reply): {', '.join(ACCOUNT_TOOL_NAMES)}")
 
-
-async def run_bot(tools: MCPService) -> None:
     engine = create_db_engine(config.DATABASE_PATH)
     try:
         store = Store(engine)
@@ -46,18 +49,29 @@ async def run_bot(tools: MCPService) -> None:
             think=config.THINK,
             options={"temperature": config.MEMORY_TEMPERATURE, **config.LLM_OPTIONS},
         )
-        service = MessageService(
+        memory = MemoryService(
             store,
-            chat_llm,
             memory_llm,
-            chat_prompt=(config.PROMPT_DIR / "general_chat.md").read_text(encoding="utf-8"),
             memory_prompt=(config.PROMPT_DIR / "memory_consolidation.md").read_text(encoding="utf-8"),
             extraction_prompt=(config.PROMPT_DIR / "memory_extraction.md").read_text(encoding="utf-8"),
-            max_history=config.MAX_MESSAGE_HISTORY,
             rewrite_after=config.MEMORY_REWRITE_AFTER,
             memory_max_chars=config.MEMORY_MAX_CHARS,
             extract_after=config.MEMORY_EXTRACT_AFTER,
             extract_batch=config.MEMORY_EXTRACT_BATCH,
+            max_fact_length=config.MEMORY_MAX_FACT_CHARS,
+        )
+        accounts = AccountService(
+            store,
+            starting_cash_cents=config.ACCOUNT_STARTING_CASH_CENTS,
+            short_margin=config.ACCOUNT_SHORT_MARGIN,
+        )
+        service = MessageService(
+            store,
+            chat_llm,
+            memory,
+            accounts,
+            chat_prompt=(config.PROMPT_DIR / "general_chat.md").read_text(encoding="utf-8"),
+            max_history=config.MAX_MESSAGE_HISTORY,
         )
         bot = Bot(
             handler=service.handle,
@@ -72,13 +86,13 @@ async def run_bot(tools: MCPService) -> None:
 
 
 def main() -> None:
-    # bot.run() used to set up logging and the event loop; with the MCP server
-    # to start first, both are done here instead
+    # Logging and the event loop are set up here rather than by bot.run(),
+    # so run() can close the database when the bot stops
     discord.utils.setup_logging()
     try:
         asyncio.run(run())
     except KeyboardInterrupt:
-        pass    # Ctrl+C: everything has already been shut down by the async withs
+        pass    # Ctrl+C: the bot and database were already closed in run()
 
 
 if __name__ == "__main__":

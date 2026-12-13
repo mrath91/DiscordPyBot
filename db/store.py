@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import datetime, UTC
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, event, func, select
+from sqlalchemy import Engine, create_engine, event, func, inspect, select, text
 from sqlalchemy.orm import sessionmaker
 
 from db.data_models import Base, Cash, Channel, ExtractionCursor, Ledger, Memory, Msg, Ticker, User, Cash, PriceHistory
@@ -34,13 +34,28 @@ def create_db_engine(path: Path | str) -> Engine:
         cursor = dbapi_connection.cursor()
         # SQLite ignores foreign keys unless each connection turns them on
         cursor.execute("PRAGMA foreign_keys=ON")
-        # Lets another process (e.g. the MCP server) read while the bot writes
+        # Lets another process (e.g. a script in utils/) read while the bot writes
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.close()
 
     # Only creates missing tables: it never changes a table that already exists
     Base.metadata.create_all(engine)
+    _add_missing_columns(engine)
     return engine
+
+
+def _add_missing_columns(engine: Engine) -> None:
+    """
+    Adds columns that were added to the models after a database was created,
+    since create_all leaves existing tables as they are.
+    """
+    columns = {c["name"] for c in inspect(engine).get_columns("messages")}
+    if "exclude_from_memory" not in columns:
+        with engine.begin() as connection:
+            # NOT NULL DEFAULT 0, so existing messages read back as False, not None
+            connection.execute(text(
+                "ALTER TABLE messages ADD COLUMN exclude_from_memory BOOLEAN NOT NULL DEFAULT 0"
+            ))
 
 
 class Store:
@@ -126,6 +141,7 @@ class Store:
         from_bot: bool = False,
         reply_to_id: int | None = None,
         sent_at: datetime | None = None,
+        exclude_from_memory: bool = False,
     ) -> Msg:
         """
         Saves a message. The channel and author must already exist (see
@@ -140,12 +156,20 @@ class Store:
             content=content,
             from_bot=from_bot,
             reply_to_id=reply_to_id,
+            exclude_from_memory=exclude_from_memory,
         )
         if sent_at is not None:
             msg.sent_at = sent_at
         with self._sessions.begin() as session:
             session.add(msg)
         return msg
+
+    def mem_exclude_true(self, discord_id: int) -> None:
+        """Marks a saved message for memory extraction to skip. No-op if it doesn't exist."""
+        with self._sessions.begin() as session:
+            msg = session.get(Msg, discord_id)
+            if msg is not None:
+                msg.exclude_from_memory = True
 
     def delete_message(self, discord_id: int) -> bool:
         """Deletes one message. Returns False if there was no such message."""
@@ -178,7 +202,10 @@ class Store:
     # A channel with no cursor yet has had nothing read.
 
     def count_unextracted(self, channel_id: int) -> int:
-        """How many messages from people (not the bot) haven't been read for facts yet."""
+        """
+        How many messages from people (not the bot) haven't been read for facts
+        yet, leaving out those excluded from memory.
+        """
         with self._sessions() as session:
             after = self._cursor_position(session, channel_id)
             return session.scalar(
@@ -186,13 +213,15 @@ class Store:
                     Msg.channel_id == channel_id,
                     Msg.discord_id > after,
                     Msg.from_bot.is_(False),
+                    Msg.exclude_from_memory.is_(False),
                 )
             )
 
     def unextracted_messages(self, channel_id: int, limit: int) -> list[Msg]:
         """
         The oldest `limit` messages not yet read for facts, the bot's included,
-        oldest first (transcript order).
+        oldest first (transcript order). Messages excluded from memory are
+        included too, so the cursor can move past them: callers drop them.
         """
         with self._sessions() as session:
             after = self._cursor_position(session, channel_id)
@@ -285,55 +314,6 @@ class Store:
         )
 
     # --- Accounts ------------------------------------------------------------
-
-    # def cash_entries(self, user_id: int) -> list[Cash]:
-    #     """Every deposit and withdrawal the user has made, oldest first."""
-    #     with self._sessions() as session:
-    #         return list(session.scalars(
-    #             select(Cash).where(Cash.user_id == user_id).order_by(Cash.cash_id)
-    #         ))
-
-    # def cash_put_in(self, user_id: int) -> int:
-    #     """
-    #     The money the user has put in, in cents: starting cash and deposits,
-    #     minus withdrawals. 0 if they have no entries.
-    #     """
-    #     with self._sessions() as session:
-    #         return session.scalar(
-    #             select(func.coalesce(func.sum(Cash.amount_cents), 0))
-    #             .where(Cash.user_id == user_id)
-    #         )
-
-    # def cash_balance(self, user_id: int) -> int:
-    #     """
-    #     The cash the user has on hand, in cents: what they've put in, minus
-    #     what their trades cost (a sale's negative quantity adds its money back).
-    #     """
-    #     with self._sessions() as session:
-    #         trades_cost = session.scalar(
-    #             select(func.coalesce(
-    #                 func.sum(Ledger.share_quantity * Ledger.share_price_cents), 0
-    #             )).where(Ledger.user_id == user_id)
-    #         )
-    #     # Fractional shares make the cost a float; money is kept in whole cents
-    #     return self.cash_put_in(user_id) - round(trades_cost)
-
-    # def get_stock_ledger_by_user(self, user_id: int) -> list[Ledger]:
-    #     """All of the user's trades, oldest first."""
-    #     with self._sessions() as session:
-    #         return list(session.scalars(
-    #             select(Ledger).where(Ledger.user_id == user_id).order_by(Ledger.transaction_id)
-    #         ))
-
-    # def get_ticker_by_id(self, ticker_id: int) -> Ticker | None:
-    #     """The ticker with the given ID, or None if it doesn't exist."""
-    #     with self._sessions() as session:
-    #         return session.get(Ticker, ticker_id)
-
-    # def get_ticker_by_symbol(self, ticker: str) -> Ticker | None:
-    #     """The ticker with the given symbol (any case), or None if it doesn't exist."""
-    #     with self._sessions() as session:
-    #         return session.scalar(select(Ticker).where(Ticker.ticker == ticker.upper()))
 
     def add_cash(self, user_id: int, amount_cents: int, note: str | None = None, timestamp: datetime | None = None) -> int:
         """

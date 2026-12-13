@@ -52,6 +52,16 @@ MEMORY_TEMPERATURE: float = 0.2
 # MEMORY_EXTRACT_BATCH messages (the bot's included) at a time.
 MEMORY_EXTRACT_AFTER: int = 10
 MEMORY_EXTRACT_BATCH: int = 40
+# Longest single fact the remember tool or extraction may save: one fact, not a summary
+MEMORY_MAX_FACT_CHARS: int = 300
+
+# Trading accounts (play money). Amounts are in cents.
+# What a new account starts with: $100,000
+ACCOUNT_STARTING_CASH_CENTS: int = 10_000_000
+# Buying or shorting needs cash of at least this many times the current value
+# of all short positions (Reg T initial margin: the short sale's proceeds plus
+# 50%). That caps shorts at about twice the account's equity. Must be over 1.
+ACCOUNT_SHORT_MARGIN: float = 1.5
 
 # LLM configuration
 CHAT_MODEL = "gpt-oss:20b"

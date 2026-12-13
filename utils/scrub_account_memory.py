@@ -6,13 +6,13 @@ saved before that are still there. Run it once, from the project folder:
     python -m utils.scrub_account_memory
 
 Safe to run while the bot is running, and safe to run again: it only removes
-the lines services.memory_tools.is_account_fact recognizes.
+the lines tools.memory_tools.is_account_fact recognizes.
 """
 from __future__ import annotations
 
 import config
 from db.store import Store, create_db_engine
-from services.memory_tools import strip_account_lines
+from tools.memory_tools import strip_account_lines
 
 
 def main() -> None:
