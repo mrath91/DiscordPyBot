@@ -4,6 +4,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import time
 from zoneinfo import ZoneInfo
+import asyncio
 
 from discord import Client, Intents, Message
 from discord.abc import Messageable
@@ -12,7 +13,7 @@ from discord.ext import tasks
 log = logging.getLogger(__name__)
 
 # When account reports are posted unless the bot is given other times
-REPORT_TIMEZONE = ZoneInfo("America/New_York")
+REPORT_TIMEZONE = ZoneInfo("America/Los_Angeles")
 DEFAULT_REPORT_TIMES = [
     time(hour=8, minute=0, tzinfo=REPORT_TIMEZONE),
     time(hour=20, minute=0, tzinfo=REPORT_TIMEZONE),
@@ -125,6 +126,9 @@ class Bot(Client):
                     await self.send_split(channel, chunk)
             except Exception:
                 log.exception("Couldn't post the account report for user %s", user_id)
+                
+            # Modest sleep timer to not overwhelm Discord message limits
+            await asyncio.sleep(1)
 
     @post_reports.before_loop
     async def _before_post_reports(self) -> None:

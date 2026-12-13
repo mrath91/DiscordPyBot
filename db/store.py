@@ -463,3 +463,10 @@ class Store:
             return session.scalar(
                 select(Ticker).where(Ticker.ticker == symbol.upper())
             )      
+
+    def account_user_ids(self) -> list[int]:
+        """Every user with at least one cash entry, i.e. everyone with an account."""
+        with self._sessions() as session:
+            return list(session.scalars(
+                select(Cash.user_id).distinct().order_by(Cash.user_id)
+            ))

@@ -74,3 +74,6 @@ MAX_TOOL_CALLS: int = 8
 PROMPT_DIR: Path = PROJECT_DIR / "prompts"
 
 DATABASE_PATH: Path = DATA_DIR / "bot.db"
+
+# Channel where the scheduled account reports are posted
+REPORT_CHANNEL_ID: str = "1324155233886146622"

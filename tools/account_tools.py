@@ -304,8 +304,15 @@ class AccountTools:
         if not symbol:
             raise ValueError("symbol is missing: give a ticker symbol, e.g. AAPL.")
         quantity = arguments.get("share_quantity")
-        # bool is a subclass of int, and the model sometimes sends numbers as text
-        if isinstance(quantity, bool) or not isinstance(quantity, (int, float)) or quantity <= 0:
+        # Small models often send numbers as text ("5"): accept those
+        if isinstance(quantity, str):
+            try:
+                quantity = float(quantity.strip().replace(",", ""))
+            except ValueError:
+                pass
+        # bool is a subclass of int, so it's ruled out explicitly
+        if (isinstance(quantity, bool) or not isinstance(quantity, (int, float))
+                or not math.isfinite(quantity) or quantity <= 0):
             raise ValueError("share_quantity must be a positive number of shares, e.g. 5.")
 
         if not self._has_account():
