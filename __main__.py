@@ -13,6 +13,7 @@ import config
 from bot import Bot
 from db.store import create_db_engine, Store
 from services.llm_service import LLMService
+from services.memory_service import MemoryService
 from services.message_service import MessageService
 from tools.account_tools import TOOL_NAMES as ACCOUNT_TOOL_NAMES
 from tools.combined_tools import CombinedTools
@@ -47,18 +48,25 @@ async def run() -> None:
             think=config.THINK,
             options={"temperature": config.MEMORY_TEMPERATURE, **config.LLM_OPTIONS},
         )
-        service = MessageService(
+        memory = MemoryService(
             store,
-            chat_llm,
             memory_llm,
-            chat_prompt=(config.PROMPT_DIR / "general_chat.md").read_text(encoding="utf-8"),
             memory_prompt=(config.PROMPT_DIR / "memory_consolidation.md").read_text(encoding="utf-8"),
             extraction_prompt=(config.PROMPT_DIR / "memory_extraction.md").read_text(encoding="utf-8"),
-            max_history=config.MAX_MESSAGE_HISTORY,
             rewrite_after=config.MEMORY_REWRITE_AFTER,
             memory_max_chars=config.MEMORY_MAX_CHARS,
             extract_after=config.MEMORY_EXTRACT_AFTER,
             extract_batch=config.MEMORY_EXTRACT_BATCH,
+            max_fact_length=config.MEMORY_MAX_FACT_CHARS,
+        )
+        service = MessageService(
+            store,
+            chat_llm,
+            memory,
+            chat_prompt=(config.PROMPT_DIR / "general_chat.md").read_text(encoding="utf-8"),
+            max_history=config.MAX_MESSAGE_HISTORY,
+            starting_cash_cents=config.ACCOUNT_STARTING_CASH_CENTS,
+            short_margin=config.ACCOUNT_SHORT_MARGIN,
         )
         bot = Bot(
             handler=service.handle,

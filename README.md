@@ -68,9 +68,12 @@ Settings live in [config.py](config.py). The main ones:
 | `MAX_TOOL_CALLS` | `8` | How many rounds of tool calls the model may make in one reply |
 | `MEMORY_REWRITE_AFTER` | `5` | Rewrite a person's memory summary once this many facts were added |
 | `MEMORY_MAX_CHARS` | `2000` | Longest a rewritten memory summary may be |
+| `MEMORY_MAX_FACT_CHARS` | `300` | Longest single fact the bot saves to memory |
 | `MEMORY_TEMPERATURE` | `0.2` | Temperature for memory extraction and rewrites |
 | `MEMORY_EXTRACT_AFTER` | `10` | Read a channel for facts once it has this many unread messages from people |
 | `MEMORY_EXTRACT_BATCH` | `40` | Most messages read for facts at a time |
+| `ACCOUNT_STARTING_CASH_CENTS` | `10_000_000` | What a new trading account starts with, in cents ($100,000) |
+| `ACCOUNT_SHORT_MARGIN` | `1.5` | Cash needed before buying or shorting, as a multiple of all short positions' value (must be over 1) |
 
 The bot's instructions are in `prompts/general_chat.md`: its personality (easygoing and a little playful, but accurate), when to use tools, how it chats, and what it remembers and how. Edit it to change any of those; `prompts/memory_extraction.md` controls which facts are picked out of conversations, and `prompts/memory_consolidation.md` how memory summaries are written. No code changes are needed.
 
@@ -110,6 +113,7 @@ db/
   store.py           All reading and writing of the database
 services/
   message_service.py Handles each message: saves it, replies, saves the reply
+  memory_service.py  Keeps memory up to date: fact extraction and summary rewrites, in the background
   llm_service.py     Calls an Ollama model, running any tools it asks for
 tools/
   stock_tools.py     Stock prices, history and comparisons (shared by every reply)
@@ -136,7 +140,7 @@ Copy `tools/time_tools.py` for a small example. Then decide where the class is c
 | Kind of tool | Where it's created | Examples |
 |---|---|---|
 | Public or shared data, no user involved | Once, in `__main__.py`'s `CombinedTools(...)` | Stock prices, NFL standings, the time |
-| Reads or writes one person's data | Per reply, in `MessageService.generate_reply`, with that person's user ID | `remember` (memory); account and trading tools |
+| Reads or writes one person's data | Per reply, with that person's user ID: in `MessageService.generate_reply`, or for memory in `MemoryService.tools_for` | `remember` (memory); account and trading tools |
 
 A per-user tool takes the user's ID when it's created, and the model never supplies it, so it can't touch anyone else's data. Database queries go in `db/store.py` as `Store` methods, not in the tool itself.
 

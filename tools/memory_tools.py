@@ -7,7 +7,7 @@ is, so it can't write to anyone else's.
 
 The model only adds facts. Merging them into the summary, fixing what has
 changed and dropping what's stale is the rewrite's job (see
-MessageService.rewrite_memory), which a small model does far more reliably
+MemoryService.rewrite_memory), which a small model does far more reliably
 in one go than through many small edits.
 """
 from __future__ import annotations
@@ -15,17 +15,9 @@ import re
 
 from db.store import Store
 
-# Longest fact the model may save: one fact, not a summary
-MAX_FACT_LENGTH = 300
-
 # The tools MemoryTools offers. They're built per reply, so this is how
 # startup can list them before any reply exists.
 TOOL_NAMES = ("remember",)
-
-
-def _fact(arguments: dict) -> str:
-    """The fact argument, checked. Raises ValueError with a message for the model."""
-    return clean_fact(str(arguments.get("fact") or ""))
 
 
 # What trading-account data looks like in a fact. The account keeps its own
@@ -63,10 +55,11 @@ def strip_account_lines(text: str) -> str:
     return "\n".join(line for line in text.splitlines() if not is_account_fact(line))
 
 
-def clean_fact(text: str) -> str:
+def clean_fact(text: str, max_length: int) -> str:
     """
     One fact, ready to save as a "- " bullet: a leading bullet and any
-    newlines are dropped. Raises ValueError if it's empty or too long.
+    newlines are dropped. Raises ValueError if it's empty, about the trading
+    account, or longer than max_length characters.
     Shared by the remember tool and memory extraction, so both save facts
     the same way.
     """
@@ -78,9 +71,9 @@ def clean_fact(text: str) -> str:
             "that's trading account data, which is never saved to memory: the account "
             "keeps its own records. Don't save it; use account_summary when you need it."
         )
-    if len(fact) > MAX_FACT_LENGTH:
+    if len(fact) > max_length:
         raise ValueError(
-            f"fact is {len(fact)} characters; keep it to one fact, under {MAX_FACT_LENGTH}."
+            f"fact is {len(fact)} characters; keep it to one fact, under {max_length}."
         )
     return fact
 
@@ -91,10 +84,11 @@ class MemoryTools:
     (ollama_tools + call), like every toolset in tools/.
     """
 
-    def __init__(self, store: Store, user_id: int, public: bool) -> None:
+    def __init__(self, store: Store, user_id: int, public: bool, max_fact_length: int) -> None:
         self.store = store
         self.user_id = user_id      # whose memory: the person being answered
         self.public = public        # False in DMs: private memory, only used in DMs
+        self.max_fact_length = max_fact_length  # longest fact it saves, in characters
 
     def ollama_tools(self) -> list[dict]:
         """This toolset's tools, in the format Ollama's chat(tools=...) expects."""
@@ -135,6 +129,6 @@ class MemoryTools:
         return f"Error: there's no memory tool called '{name}'."
 
     def remember(self, arguments: dict) -> str:
-        fact = _fact(arguments)
+        fact = clean_fact(str(arguments.get("fact") or ""), self.max_fact_length)
         self.store.append_memory_fact(self.user_id, self.public, fact)
         return "Saved."

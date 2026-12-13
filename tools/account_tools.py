@@ -24,10 +24,6 @@ TOOL_NAMES = (
     "open_account", "buy_stock", "sell_stock", "short_stock", "cover_short", "account_summary",
 )
 
-# Opening or adding to a position needs cash of at least this many times the
-# current value of all short positions (Reg T initial margin: the short sale's
-# proceeds plus 50%). That caps shorts at about twice the account's equity.
-SHORT_MARGIN = 1.5
 
 
 def _dollars(cents: int) -> str:
@@ -200,9 +196,16 @@ class AccountTools:
     (ollama_tools + call), like every toolset in tools/.
     """
 
-    def __init__(self, store: Store, user_id: int) -> None:
+    def __init__(
+        self, store: Store, user_id: int, starting_cash_cents: int, short_margin: float,
+    ) -> None:
+        if short_margin <= 1:
+            raise ValueError(f"short_margin ({short_margin}) must be over 1")
         self.store = store
         self.user_id = user_id      # whose account: the person being answered
+        self.starting_cash_cents = starting_cash_cents  # what a new account starts with
+        # Cash needed before buying or shorting, as a multiple of all short positions' value
+        self.short_margin = short_margin
         # Finished, Discord-ready reports to post after the model's reply, as is.
         # The model only comments on them, so their layout never depends on it.
         self.reports: list[str] = []
@@ -245,7 +248,8 @@ class AccountTools:
             "Short a stock for the person you're replying to: sell shares they don't own, "
             "betting the price will fall. The sale's money goes into their cash, and they "
             "must later buy the shares back with cover_short. Only when they don't own that "
-            "stock; their cash must cover 150% of the value of all their short positions.",
+            f"stock; their cash must cover {self.short_margin:.0%} of the value of all their "
+            "short positions.",
         ),
         _trade_tool(
             "cover_short",
@@ -289,7 +293,7 @@ class AccountTools:
         # Implementation for opening an account goes here
         if self._has_account():
             return "Account already exists."
-        self.store.add_cash(self.user_id, 10000000, arguments.get("note"))
+        self.store.add_cash(self.user_id, self.starting_cash_cents, arguments.get("note"))
         return "Account opened."
 
     async def trade(self, kind: str, arguments: dict) -> str:
@@ -389,7 +393,7 @@ class AccountTools:
     ) -> str | None:
         """
         For a buy or short: why it can't go ahead, or None if it can. Cash
-        afterwards must not go below zero, nor below SHORT_MARGIN times the
+        afterwards must not go below zero, nor below short_margin times the
         value of every short position (this one included, at its new size).
         """
         # The other short positions, valued at their current prices. If a price
@@ -406,7 +410,7 @@ class AccountTools:
 
         if kind == "buy_stock":
             cash_after = cash - quantity * price
-            needed = SHORT_MARGIN * other_shorts
+            needed = self.short_margin * other_shorts
             if cash_after >= max(0.0, needed):
                 return None
             most = math.floor((cash - max(0.0, needed)) / price)
@@ -422,15 +426,15 @@ class AccountTools:
 
         # short_stock: the sale's money comes in, and the new short must be covered too
         cash_after = cash + quantity * price
-        needed = SHORT_MARGIN * (other_shorts + (already_short + quantity) * price)
+        needed = self.short_margin * (other_shorts + (already_short + quantity) * price)
         if cash_after >= needed:
             return None
         most = math.floor(
-            (cash - SHORT_MARGIN * (other_shorts + already_short * price)) / ((SHORT_MARGIN - 1) * price)
+            (cash - self.short_margin * (other_shorts + already_short * price)) / ((self.short_margin - 1) * price)
         )
         return (
             f"Not enough cash to short {_shares(quantity)} of {symbol} at {_dollars(price)}: "
-            f"afterwards they'd need {_dollars(round(needed))} in cash (150% of their short "
+            f"afterwards they'd need {_dollars(round(needed))} in cash ({self.short_margin:.0%} of their short "
             f"positions) but would have {_dollars(round(cash_after))}. "
             f"They can short at most {_shares(max(0, most))}."
         )
@@ -492,7 +496,7 @@ class AccountTools:
             "total_value": cash / 100 + long_value - short_value,
         }
         if short_value:
-            totals["min_cash_to_buy_or_short"] = SHORT_MARGIN * short_value
+            totals["min_cash_to_buy_or_short"] = self.short_margin * short_value
         summary = pd.DataFrame({"item": list(totals), "usd": list(totals.values())})
 
         parts = ["Account summary. Amounts in USD; market_value is negative for shorts."]
@@ -519,7 +523,7 @@ class AccountTools:
         ))
         if short_value:
             parts.append(
-                f"Short positions need cash of at least {SHORT_MARGIN:.0%} of short_value_to_cover "
+                f"Short positions need cash of at least {self.short_margin:.0%} of short_value_to_cover "
                 "(min_cash_to_buy_or_short) before buying or shorting more."
             )
         if missing:
