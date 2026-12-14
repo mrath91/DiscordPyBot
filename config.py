@@ -46,7 +46,7 @@ REPORT_SCHEDULE_TIMES: list[time] = [
 # In market time, so it can't drift if REPORT_TIMEZONE changes. US markets
 # close at 16:00 Eastern; the extra half hour lets the final price settle.
 MARKET_TIMEZONE: ZoneInfo = ZoneInfo("America/New_York")
-RECORD_CLOSE_TIME: time = time(hour=16, minute=30, tzinfo=MARKET_TIMEZONE)
+RECORD_CLOSE_TIME: time = time(hour=17, minute=30, tzinfo=MARKET_TIMEZONE)
 
 # Where the database lives, relative to the project folder. The default,
 # data/, is in .gitignore: people's chats and memory must never be committed.
