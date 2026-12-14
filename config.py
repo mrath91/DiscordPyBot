@@ -31,30 +31,16 @@ CHANNEL_IDS: set[str] = {
 }
 
 # Scheduled account reports: every account's report is posted to
-# REPORT_CHANNEL_ID at each of REPORT_SCHEDULE_TIMES, in REPORT_TIMEZONE.
-# Without a channel, no reports are posted. In .env, e.g.:
-#   REPORT_CHANNEL_ID=123456789012345678
-#   REPORT_TIMES=08:00,20:00               # 24-hour clock, comma-separated
-#   REPORT_TIMEZONE=America/New_York       # an IANA timezone name
+# REPORT_CHANNEL_ID (set in .env) at each of REPORT_SCHEDULE_TIMES.
+# Without a channel, no reports are posted.
 REPORT_CHANNEL_ID: str | None = os.environ.get("REPORT_CHANNEL_ID") or None
-REPORT_TIMEZONE: ZoneInfo = ZoneInfo(os.environ.get("REPORT_TIMEZONE", "America/Los_Angeles"))
-
-
-def _parse_times(text: str, timezone: ZoneInfo) -> list[time]:
-    """ "08:00, 20:30" -> those times of day in timezone. Fails at startup on a typo."""
-    times = []
-    for part in text.split(","):
-        if not part.strip():
-            continue
-        try:
-            hour, minute = (int(n) for n in part.strip().split(":"))
-            times.append(time(hour=hour, minute=minute, tzinfo=timezone))
-        except ValueError:
-            raise ValueError(f"REPORT_TIMES: '{part.strip()}' isn't a time like 08:00 or 20:30") from None
-    return times
-
-
-REPORT_SCHEDULE_TIMES: list[time] = _parse_times(os.environ.get("REPORT_TIMES", "22:00"), REPORT_TIMEZONE)
+# The timezone the times below are in (an IANA name, e.g. "America/New_York")
+REPORT_TIMEZONE: ZoneInfo = ZoneInfo("America/Los_Angeles")
+# When to post, as times of day: add or remove entries to change the schedule
+REPORT_SCHEDULE_TIMES: list[time] = [
+    time(hour=8, minute=0, tzinfo=REPORT_TIMEZONE),
+    time(hour=22, minute=5, tzinfo=REPORT_TIMEZONE),
+]
 
 # Where the database lives, relative to the project folder. The default,
 # data/, is in .gitignore: people's chats and memory must never be committed.
