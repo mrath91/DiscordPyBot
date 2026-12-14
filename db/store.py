@@ -352,7 +352,6 @@ class Store:
         share_quantity: float,
         share_price_cents: int,
         cash_cents: int,
-        price_history_id: int | None = None,
         timestamp: datetime | None = None,
         note: str | None = None,
     ) -> int:
@@ -376,7 +375,6 @@ class Store:
                 ticker_id=ticker_id,
                 share_quantity=share_quantity,
                 share_price_cents=share_price_cents,
-                price_history_id=price_history_id,
                 transaction_date=timestamp,
             )
             session.add(ledger)
@@ -407,7 +405,12 @@ class Store:
                 select(Cash).where(Cash.user_id == user_id).order_by(Cash.transaction_date)
             ))
 
-    def add_ledger_entry(self, user_id: int, ticker_id: int, share_quantity: float, share_price_cents: int, price_history_id: int | None = None, transaction_date: datetime | None = None) -> int:
+    def add_ledger_entry(
+            self, user_id: int, 
+            ticker_id: int, 
+            share_quantity: float, 
+            share_price_cents: int, 
+            transaction_date: datetime | None = None) -> int:
         """
         Add a ledger entry for the user and return the transaction ID.
         """
@@ -419,7 +422,6 @@ class Store:
                 ticker_id=ticker_id,
                 share_quantity=share_quantity,
                 share_price_cents=share_price_cents,
-                price_history_id=price_history_id,
                 transaction_date=transaction_date
             )
             session.add(ledger)
@@ -462,7 +464,12 @@ class Store:
         with self._sessions() as session:
             return session.scalar(
                 select(Ticker).where(Ticker.ticker == symbol.upper())
-            )      
+            )
+
+    def get_all_tickers(self) -> list[Ticker]:
+        """Get all tickers."""
+        with self._sessions() as session:
+            return list(session.scalars(select(Ticker)))
 
     def account_user_ids(self) -> list[int]:
         """Every user with at least one cash entry, i.e. everyone with an account."""

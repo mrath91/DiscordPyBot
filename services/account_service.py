@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, UTC
 from db.store import Store
 from tools.account_tools import AccountTools
+from tools.stock_tools import get_share_price_cents
 
 
 log = logging.getLogger(__name__)
@@ -72,3 +74,24 @@ class AccountService:
         tools = self.tools_for(user_id)
         await tools.account_summary()   # the text it returns is for the model; ignored here
         return tools.reports
+
+    async def record_daily_close(self) -> None:
+        timestamp = datetime.now(UTC)
+        tickers = self.store.get_all_tickers()
+
+        # Step 1: one gather, every fetch at once. Each to_thread(...) is one
+        # awaitable; the * spreads them out as separate arguments.
+        prices = await asyncio.gather(
+            *(asyncio.to_thread(get_share_price_cents, t.ticker) for t in tickers)
+        )
+
+        # Step 2: gather returns results in the same order as its arguments,
+        # so zip pairs each ticker with its own price
+        for ticker, price in zip(tickers, prices):
+            if price is None:
+                log.warning("No closing price for %s; skipped", ticker.ticker)
+                continue
+            self.store.add_price_history(ticker.ticker_id, price, timestamp)
+
+    async def pull_historical_data(self, ticker: str) -> None:
+        pass

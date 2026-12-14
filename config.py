@@ -42,6 +42,10 @@ REPORT_SCHEDULE_TIMES: list[time] = [
     time(hour=20, minute=5, tzinfo=REPORT_TIMEZONE),
 ]
 
+# Record stock closing prices daily. This must be after market close time,
+# since the timezone is west coast, 16:00 is after the market close at 16:00 Eastern Time.
+RECORD_CLOSE_TIME: time = time(hour=16, minute=0, tzinfo=REPORT_TIMEZONE)
+
 # Where the database lives, relative to the project folder. The default,
 # data/, is in .gitignore: people's chats and memory must never be committed.
 DATA_DIR: Path = PROJECT_DIR / os.environ.get("DATA_DIR", "data")
