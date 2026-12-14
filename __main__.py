@@ -6,12 +6,11 @@ connects them; the parts themselves never create each other.
 """
 
 import asyncio
-from datetime import time
 
 import discord
 
 import config
-from bot import Bot, REPORT_TIMEZONE
+from bot import Bot
 from db.store import create_db_engine, Store
 from services.account_service import AccountService
 from services.llm_service import LLMService
@@ -80,8 +79,7 @@ async def run() -> None:
             max_message_length=config.DISCORD_MAX_SEND_LENGTH,
             report_source=accounts.scheduled_reports,
             report_channel_id=config.REPORT_CHANNEL_ID,
-            # Remove to go back to the defaults, 8:00 and 20:00
-            report_times=[time(hour=11, minute=20, tzinfo=REPORT_TIMEZONE)],
+            report_times=config.REPORT_SCHEDULE_TIMES,
         )
         # "async with" closes the Discord connection cleanly when the bot stops
         async with bot:

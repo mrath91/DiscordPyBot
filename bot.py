@@ -2,22 +2,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import time
-from zoneinfo import ZoneInfo
 import asyncio
+from datetime import time
 
 from discord import Client, Intents, Message
 from discord.abc import Messageable
 from discord.ext import tasks
 
 log = logging.getLogger(__name__)
-
-# When account reports are posted unless the bot is given other times
-REPORT_TIMEZONE = ZoneInfo("America/Los_Angeles")
-DEFAULT_REPORT_TIMES = [
-    time(hour=8, minute=0, tzinfo=REPORT_TIMEZONE),
-    time(hour=20, minute=0, tzinfo=REPORT_TIMEZONE),
-]
 
 
 # Sends text to the channel, split into pieces if it exceeds max_message_length and returns the last message sent
@@ -75,20 +67,25 @@ class Bot(Client):
         self.channel_ids = channel_ids  # channels where it answers every message
         self.max_message_length = max_message_length
 
-        # Scheduled reports: off unless both a source and a channel are given
+        # Scheduled reports: off unless a source, a channel and times are all given
         self.report_source = report_source
         self.report_channel_id = report_channel_id
-        self.report_times = report_times or DEFAULT_REPORT_TIMES
-        # The decorator's time is a placeholder: the real times are only known here
-        self.post_reports.change_interval(time=self.report_times)
+        self.report_times = report_times or []
+        if self.report_times:
+            # The decorator's time is a placeholder: the real times are only known here
+            self.post_reports.change_interval(time=self.report_times)
 
     async def setup_hook(self) -> None:
         # Runs once before connecting; on_ready runs again on every reconnect,
         # and starting a loop that's already running raises
-        if self.report_source and self.report_channel_id:
+        if self.report_source and self.report_channel_id and self.report_times:
             self.post_reports.start()
-            log.info("Account reports scheduled at %s",
-                     ", ".join(t.strftime("%H:%M %Z") for t in self.report_times))
+            # %Z is empty for a time of day, so the timezone is named separately
+            log.info("Account reports scheduled at %s (%s)",
+                     ", ".join(t.strftime("%H:%M") for t in self.report_times),
+                     self.report_times[0].tzinfo)
+        else:
+            log.info("Account reports are off: no report channel set")
 
     async def close(self) -> None:
         # Stop the loop first so it can't fire while the connection is closing

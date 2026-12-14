@@ -1,6 +1,8 @@
 """Settings, read once from the environment (and from .env, if present)."""
 import os
 from pathlib import Path
+from datetime import time
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
@@ -27,6 +29,32 @@ CHANNEL_IDS: set[str] = {
     for channel_id in os.environ.get("CHANNEL_IDS", "").split(",")
     if channel_id.strip()
 }
+
+# Scheduled account reports: every account's report is posted to
+# REPORT_CHANNEL_ID at each of REPORT_SCHEDULE_TIMES, in REPORT_TIMEZONE.
+# Without a channel, no reports are posted. In .env, e.g.:
+#   REPORT_CHANNEL_ID=123456789012345678
+#   REPORT_TIMES=08:00,20:00               # 24-hour clock, comma-separated
+#   REPORT_TIMEZONE=America/New_York       # an IANA timezone name
+REPORT_CHANNEL_ID: str | None = os.environ.get("REPORT_CHANNEL_ID") or None
+REPORT_TIMEZONE: ZoneInfo = ZoneInfo(os.environ.get("REPORT_TIMEZONE", "America/Los_Angeles"))
+
+
+def _parse_times(text: str, timezone: ZoneInfo) -> list[time]:
+    """ "08:00, 20:30" -> those times of day in timezone. Fails at startup on a typo."""
+    times = []
+    for part in text.split(","):
+        if not part.strip():
+            continue
+        try:
+            hour, minute = (int(n) for n in part.strip().split(":"))
+            times.append(time(hour=hour, minute=minute, tzinfo=timezone))
+        except ValueError:
+            raise ValueError(f"REPORT_TIMES: '{part.strip()}' isn't a time like 08:00 or 20:30") from None
+    return times
+
+
+REPORT_SCHEDULE_TIMES: list[time] = _parse_times(os.environ.get("REPORT_TIMES", "22:00"), REPORT_TIMEZONE)
 
 # Where the database lives, relative to the project folder. The default,
 # data/, is in .gitignore: people's chats and memory must never be committed.
@@ -66,7 +94,7 @@ ACCOUNT_SHORT_MARGIN: float = 1.5
 # LLM configuration
 CHAT_MODEL = "gpt-oss:20b"
 THINK = "low"
-TEMPERATURE = 0.6
+TEMPERATURE = 0.7
 LLM_OPTIONS: dict = {}
 MAX_TOOL_CALLS: int = 8
 
@@ -74,6 +102,3 @@ MAX_TOOL_CALLS: int = 8
 PROMPT_DIR: Path = PROJECT_DIR / "prompts"
 
 DATABASE_PATH: Path = DATA_DIR / "bot.db"
-
-# Channel where the scheduled account reports are posted
-REPORT_CHANNEL_ID: str = "1324155233886146622"
