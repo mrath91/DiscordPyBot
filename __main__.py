@@ -80,6 +80,8 @@ async def run() -> None:
             report_source=accounts.scheduled_reports,
             report_channel_id=config.REPORT_CHANNEL_ID,
             report_times=config.REPORT_SCHEDULE_TIMES,
+            close_recorder=accounts.record_daily_close,
+            close_time=config.RECORD_CLOSE_TIME,
         )
         # "async with" closes the Discord connection cleanly when the bot stops
         async with bot:

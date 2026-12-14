@@ -23,6 +23,10 @@ Handler = Callable[[Message, Send], Awaitable[None]]
 # where the reports come from; it only posts them.
 ReportSource = Callable[[], Awaitable[list[tuple[int, list[str]]]]]
 
+# A job the bot runs on a schedule without posting anything, e.g. saving the
+# day's closing prices. The bot only decides when; the job knows what to do.
+ScheduledJob = Callable[[], Awaitable[None]]
+
 
 def split_message(text: str, max_length: int) -> list[str]:
     """Split a message into chunks that are at most max_length characters long."""
@@ -45,7 +49,8 @@ class Bot(Client):
     """
     The Discord side only: connects, decides which messages to answer, and
     hands those to the handler. Doesn't know about models or the service.
-    Optionally posts scheduled account reports from report_source.
+    Optionally posts scheduled account reports from report_source, and runs
+    close_recorder once a day at close_time.
     """
 
     def __init__(
@@ -56,6 +61,8 @@ class Bot(Client):
         report_source: ReportSource | None = None,
         report_channel_id: str | None = None,
         report_times: list[time] | None = None,
+        close_recorder: ScheduledJob | None = None,
+        close_time: time | None = None,
     ) -> None:
         intents = Intents.default()
         # Needed to read what people write; also enable "Message Content Intent"
@@ -75,6 +82,12 @@ class Bot(Client):
             # The decorator's time is a placeholder: the real times are only known here
             self.post_reports.change_interval(time=self.report_times)
 
+        # Daily closing prices: off unless both a job and a time are given
+        self.close_recorder = close_recorder
+        self.close_time = close_time
+        if self.close_time:
+            self.record_closes.change_interval(time=self.close_time)
+
     async def setup_hook(self) -> None:
         # Runs once before connecting; on_ready runs again on every reconnect,
         # and starting a loop that's already running raises
@@ -87,9 +100,15 @@ class Bot(Client):
         else:
             log.info("Account reports are off: no report channel set")
 
+        if self.close_recorder and self.close_time:
+            self.record_closes.start()
+            log.info("Closing prices recorded daily at %s (%s)",
+                     self.close_time.strftime("%H:%M"), self.close_time.tzinfo)
+
     async def close(self) -> None:
-        # Stop the loop first so it can't fire while the connection is closing
+        # Stop the loops first so they can't fire while the connection is closing
         self.post_reports.cancel()
+        self.record_closes.cancel()
         await super().close()
 
     async def on_ready(self) -> None:
@@ -136,6 +155,19 @@ class Bot(Client):
         # Anything that escapes the loop body (e.g. the channel can't be found)
         # would otherwise stop the loop silently and for good
         log.error("Scheduled account reports stopped", exc_info=error)
+
+    @tasks.loop(time=time(16))  # placeholder; replaced in __init__
+    async def record_closes(self) -> None:
+        """Run the daily closing-price job. Nothing is posted to Discord."""
+        # Caught here, so one bad day is logged and tomorrow's run still happens
+        try:
+            await self.close_recorder()
+        except Exception:
+            log.exception("Couldn't record closing prices")
+
+    @record_closes.error
+    async def _record_closes_error(self, error: BaseException) -> None:
+        log.error("Daily closing-price recording stopped", exc_info=error)
 
     def should_respond(self, message: Message) -> bool:
         """Whether the bot should answer this message."""

@@ -348,8 +348,6 @@ class AccountTools:
 
         timestamp = datetime.now(UTC)
         ticker_id = self.store.get_or_create_ticker(symbol)
-        # A real price that was seen, so it's kept even if the trade is refused below
-        price_history_id = self.store.add_price_history(ticker_id, price, timestamp)
         cash = self.store.cash_balance(self.user_id)
 
         if rule["opens"]:
@@ -365,7 +363,6 @@ class AccountTools:
             share_quantity=signed,
             share_price_cents=price,
             cash_cents=cash_change,
-            price_history_id=price_history_id,
             timestamp=timestamp,
             note=f"{rule['verb']} {quantity:g} {symbol}",
         )
