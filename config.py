@@ -38,8 +38,8 @@ REPORT_CHANNEL_ID: str | None = os.environ.get("REPORT_CHANNEL_ID") or None
 REPORT_TIMEZONE: ZoneInfo = ZoneInfo("America/Los_Angeles")
 # When to post, as times of day: add or remove entries to change the schedule
 REPORT_SCHEDULE_TIMES: list[time] = [
-    time(hour=8, minute=0, tzinfo=REPORT_TIMEZONE),
-    time(hour=22, minute=5, tzinfo=REPORT_TIMEZONE),
+    time(hour=8, minute=5, tzinfo=REPORT_TIMEZONE),
+    time(hour=20, minute=5, tzinfo=REPORT_TIMEZONE),
 ]
 
 # Where the database lives, relative to the project folder. The default,
