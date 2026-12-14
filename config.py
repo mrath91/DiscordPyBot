@@ -1,6 +1,8 @@
 """Settings, read once from the environment (and from .env, if present)."""
 import os
 from pathlib import Path
+from datetime import time
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
@@ -27,6 +29,18 @@ CHANNEL_IDS: set[str] = {
     for channel_id in os.environ.get("CHANNEL_IDS", "").split(",")
     if channel_id.strip()
 }
+
+# Scheduled account reports: every account's report is posted to
+# REPORT_CHANNEL_ID (set in .env) at each of REPORT_SCHEDULE_TIMES.
+# Without a channel, no reports are posted.
+REPORT_CHANNEL_ID: str | None = os.environ.get("REPORT_CHANNEL_ID") or None
+# The timezone the times below are in (an IANA name, e.g. "America/New_York")
+REPORT_TIMEZONE: ZoneInfo = ZoneInfo("America/Los_Angeles")
+# When to post, as times of day: add or remove entries to change the schedule
+REPORT_SCHEDULE_TIMES: list[time] = [
+    time(hour=8, minute=0, tzinfo=REPORT_TIMEZONE),
+    time(hour=22, minute=5, tzinfo=REPORT_TIMEZONE),
+]
 
 # Where the database lives, relative to the project folder. The default,
 # data/, is in .gitignore: people's chats and memory must never be committed.
@@ -66,7 +80,7 @@ ACCOUNT_SHORT_MARGIN: float = 1.5
 # LLM configuration
 CHAT_MODEL = "gpt-oss:20b"
 THINK = "low"
-TEMPERATURE = 0.6
+TEMPERATURE = 0.7
 LLM_OPTIONS: dict = {}
 MAX_TOOL_CALLS: int = 8
 

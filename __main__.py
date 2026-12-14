@@ -76,7 +76,10 @@ async def run() -> None:
         bot = Bot(
             handler=service.handle,
             channel_ids=config.CHANNEL_IDS,
-            max_message_length=config.DISCORD_MAX_SEND_LENGTH
+            max_message_length=config.DISCORD_MAX_SEND_LENGTH,
+            report_source=accounts.scheduled_reports,
+            report_channel_id=config.REPORT_CHANNEL_ID,
+            report_times=config.REPORT_SCHEDULE_TIMES,
         )
         # "async with" closes the Discord connection cleanly when the bot stops
         async with bot:

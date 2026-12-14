@@ -12,8 +12,13 @@ tools/account_tools.py, built fresh for each reply.
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 from db.store import Store
 from tools.account_tools import AccountTools
+
+
+log = logging.getLogger(__name__)
 
 
 class AccountService:
@@ -45,3 +50,25 @@ class AccountService:
             "starting_cash": f"${self.starting_cash_cents / 100:,.0f}",
             "short_margin": f"{self.short_margin:.0%}",
         }
+        
+    async def scheduled_reports(self) -> list[tuple[int, list[str]]]:
+        """Every account's Discord-ready report, for the bot's scheduled posts."""
+        user_ids = self.store.account_user_ids()
+        # All accounts at once: each summary fetches its prices in threads,
+        # so running them together is much faster than one after another
+        results = await asyncio.gather(
+            *(self._report_for(user_id) for user_id in user_ids),
+            return_exceptions=True,
+        )
+        reports = []
+        for user_id, result in zip(user_ids, results):
+            if isinstance(result, BaseException):
+                log.error("Couldn't build the report for user %s", user_id, exc_info=result)
+            elif result:
+                reports.append((user_id, result))
+        return reports
+
+    async def _report_for(self, user_id: int) -> list[str]:
+        tools = self.tools_for(user_id)
+        await tools.account_summary()   # the text it returns is for the model; ignored here
+        return tools.reports
