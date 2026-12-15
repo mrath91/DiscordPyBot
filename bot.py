@@ -137,7 +137,8 @@ class Bot(Client):
         for user_id, chunks in reports:
             # One person's failure shouldn't stop everyone else's report
             try:
-                await channel.send(f"{user_id}'s account report:")
+                display_name = self.get_user(user_id).display_name if self.get_user(user_id) else str(user_id)
+                await channel.send(f"{display_name}'s account report:")
                 for chunk in chunks:
                     await self.send_split(channel, chunk)
             except Exception:
