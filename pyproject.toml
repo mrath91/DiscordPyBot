@@ -15,6 +15,9 @@ dependencies = [
     "pandas",
     "nflreadpy",
     "polars",
+    "sqlalchemy>=2.0",
+    # Windows has no timezone database of its own; ZoneInfo needs this there
+    "tzdata",
 ]
 
 [tool.setuptools]

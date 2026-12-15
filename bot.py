@@ -112,7 +112,7 @@ class Bot(Client):
         await super().close()
 
     async def on_ready(self) -> None:
-        print(f"Connected as {self.user}")
+        log.info("Connected as %s", self.user)
 
     async def send_split(self, channel: Messageable, text: str) -> Message:
         """Send text to a channel in pieces of at most max_message_length; returns the last message."""

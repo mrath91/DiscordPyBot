@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import logging
 from typing import Protocol
 
 from ollama import AsyncClient
+
+log = logging.getLogger(__name__)
 
 
 class Tools(Protocol):
@@ -49,7 +52,6 @@ class LLMService:
         tools: Tools | None = None,
         max_tool_calls: int = 5,
     ) -> None:
-        
         self.model = model
         # Async, so the bot keeps handling other channels while the model works.
         # Defaults to Ollama on this machine (http://localhost:11434).
@@ -99,7 +101,7 @@ class LLMService:
             messages.append(reply)
             for call in reply.tool_calls:
                 name, arguments = call.function.name, call.function.arguments or {}
-                print(f"Tool call: {name}({arguments})")
+                log.info("Tool call: %s(%s)", name, arguments)
                 result = await tools.call(name, arguments) if tools else (
                     f"Error: no tools are available, so '{name}' can't be called."
                 )

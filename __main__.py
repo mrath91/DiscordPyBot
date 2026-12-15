@@ -6,6 +6,7 @@ connects them; the parts themselves never create each other.
 """
 
 import asyncio
+import logging
 
 import discord
 
@@ -23,14 +24,15 @@ from tools.nfl_tools import NFLTools
 from tools.stock_tools import StockTools
 from tools.time_tools import TimeTools
 
+log = logging.getLogger(__name__)
 
 async def run() -> None:
     # Tools with no user involved: one set, shared by every reply
     tools = CombinedTools(StockTools(), TimeTools(), NFLTools())
-    print(f"Tools: {', '.join(t['function']['name'] for t in tools.ollama_tools())}")
+    log.info("Tools: %s", ", ".join(t["function"]["name"] for t in tools.ollama_tools()))
     # Added to each reply, bound to the person answered
-    print(f"Memory tools (per reply): {', '.join(MEMORY_TOOL_NAMES)}")
-    print(f"Account tools (per reply): {', '.join(ACCOUNT_TOOL_NAMES)}")
+    log.info("Memory tools (per reply): %s", ", ".join(MEMORY_TOOL_NAMES))
+    log.info("Account tools (per reply): %s", ", ".join(ACCOUNT_TOOL_NAMES))
 
     engine = create_db_engine(config.DATABASE_PATH)
     try:
@@ -64,6 +66,7 @@ async def run() -> None:
             store,
             starting_cash_cents=config.ACCOUNT_STARTING_CASH_CENTS,
             short_margin=config.ACCOUNT_SHORT_MARGIN,
+            market_timezone=config.MARKET_TIMEZONE,
         )
         service = MessageService(
             store,
@@ -72,6 +75,7 @@ async def run() -> None:
             accounts,
             chat_prompt=(config.PROMPT_DIR / "general_chat.md").read_text(encoding="utf-8"),
             max_history=config.MAX_MESSAGE_HISTORY,
+            timezone=config.REPORT_TIMEZONE,
         )
         bot = Bot(
             handler=service.handle,

@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, UTC
-from zoneinfo import ZoneInfo
+from datetime import datetime, tzinfo, UTC
+
 from db.store import Store
 from tools.account_tools import AccountTools
 from tools.stock_tools import get_share_price_cents
@@ -23,15 +23,13 @@ from tools.stock_tools import get_share_price_cents
 
 log = logging.getLogger(__name__)
 
-# US stock markets' own timezone: whether it's a trading day is decided here,
-# not wherever the bot happens to run
-_MARKET_TIMEZONE = ZoneInfo("America/New_York")
-
 
 class AccountService:
     """The trading game's rules, and the account tools built from them."""
 
-    def __init__(self, store: Store, starting_cash_cents: int, short_margin: float) -> None:
+    def __init__(
+        self, store: Store, starting_cash_cents: int, short_margin: float, market_timezone: tzinfo,
+    ) -> None:
         # Checked here, at startup, rather than on the first trade: the tools'
         # "most you can short" works out to a division by (short_margin - 1)
         if short_margin <= 1:
@@ -40,6 +38,9 @@ class AccountService:
         self.starting_cash_cents = starting_cash_cents  # what a new account starts with
         # Cash needed before buying or shorting, as a multiple of all short positions' value
         self.short_margin = short_margin
+        # The stock market's own timezone: whether it's a trading day is
+        # decided there, not wherever the bot happens to run
+        self.market_timezone = market_timezone
 
     def tools_for(self, user_id: int) -> AccountTools:
         """The account tools for one reply, bound to this person's account."""
@@ -57,7 +58,7 @@ class AccountService:
             "starting_cash": f"${self.starting_cash_cents / 100:,.0f}",
             "short_margin": f"{self.short_margin:.0%}",
         }
-        
+
     async def scheduled_reports(self) -> list[tuple[int, list[str]]]:
         """Every account's Discord-ready report, for the bot's scheduled posts."""
         user_ids = self.store.account_user_ids()
@@ -87,7 +88,7 @@ class AccountService:
         no new close (yfinance would return Friday's again). Market holidays
         aren't detected: on one, the previous trading day's close is saved again.
         """
-        if datetime.now(_MARKET_TIMEZONE).weekday() >= 5:    # Saturday or Sunday
+        if datetime.now(self.market_timezone).weekday() >= 5:    # Saturday or Sunday
             log.info("Weekend: no closing prices to record")
             return
         timestamp = datetime.now(UTC)
@@ -107,6 +108,3 @@ class AccountService:
                 continue
             self.store.add_price_history(ticker.ticker_id, price, timestamp)
         log.info("Recorded closing prices for %d ticker(s)", sum(p is not None for p in prices))
-
-    async def pull_historical_data(self, ticker: str) -> None:
-        pass

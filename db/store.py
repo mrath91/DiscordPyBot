@@ -12,10 +12,10 @@ from collections.abc import Callable
 from datetime import datetime, UTC
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, event, func, inspect, select, text
+from sqlalchemy import Engine, create_engine, event, exists, func, inspect, select, text
 from sqlalchemy.orm import sessionmaker
 
-from db.data_models import Base, Cash, Channel, ExtractionCursor, Ledger, Memory, Msg, Ticker, User, Cash, PriceHistory
+from db.data_models import Base, Cash, Channel, ExtractionCursor, Ledger, Memory, Msg, PriceHistory, Ticker, User
 
 
 def create_db_engine(path: Path | str) -> Engine:
@@ -102,10 +102,6 @@ class Store:
 
     # --- Channels ------------------------------------------------------------
 
-    def get_channel(self, channel_id: int) -> Channel | None:
-        with self._sessions() as session:
-            return session.get(Channel, channel_id)
-
     def get_or_create_channel(
         self,
         channel_id: int,
@@ -170,15 +166,6 @@ class Store:
             msg = session.get(Msg, discord_id)
             if msg is not None:
                 msg.exclude_from_memory = True
-
-    def delete_message(self, discord_id: int) -> bool:
-        """Deletes one message. Returns False if there was no such message."""
-        with self._sessions.begin() as session:
-            msg = session.get(Msg, discord_id)
-            if msg is None:
-                return False
-            session.delete(msg)
-        return True
 
     def recent_messages(
         self, channel_id: int, limit: int, up_to: int | None = None
@@ -317,21 +304,21 @@ class Store:
 
     def add_cash(self, user_id: int, amount_cents: int, note: str | None = None, timestamp: datetime | None = None) -> int:
         """
-        Add cash to the user's account and return the cash ID.
+        Adds a cash entry (positive = money in, negative = money out) and
+        returns its cash ID.
         """
-        with self._sessions() as session:
-            if timestamp is None:
-                timestamp = datetime.now(UTC)
+        if timestamp is None:
+            timestamp = datetime.now(UTC)
+        with self._sessions.begin() as session:
             cash = Cash(user_id=user_id, amount_cents=amount_cents, note=note, transaction_date=timestamp)
             session.add(cash)
-            session.commit()
+            session.flush()     # assigns cash_id before the commit
             return cash.cash_id
-    
-    def deduct_cash(self, user_id: int, amount_cents: int, note: str | None = None, timestamp: datetime | None = None) -> None:
-        """
-        Deduct cash from the user's account.
-        """
-        self.add_cash(user_id, -amount_cents, note=note, timestamp=timestamp)
+
+    def has_account(self, user_id: int) -> bool:
+        """Whether the user has an account, i.e. at least one cash entry."""
+        with self._sessions() as session:
+            return session.scalar(select(exists().where(Cash.user_id == user_id)))
 
     def cash_balance(self, user_id: int) -> int:
         """
@@ -398,76 +385,28 @@ class Store:
                 )
             ]
 
-    def get_cash(self, user_id: int) -> list[Cash]:
-        """All of the user's cash entries, oldest first."""
-        with self._sessions() as session:
-            return list(session.scalars(
-                select(Cash).where(Cash.user_id == user_id).order_by(Cash.transaction_date)
-            ))
-
-    def add_ledger_entry(
-            self, user_id: int, 
-            ticker_id: int, 
-            share_quantity: float, 
-            share_price_cents: int, 
-            transaction_date: datetime | None = None) -> int:
-        """
-        Add a ledger entry for the user and return the transaction ID.
-        """
-        with self._sessions() as session:
-            if transaction_date is None:
-                transaction_date = datetime.now(UTC)
-            ledger = Ledger(
-                user_id=user_id,
-                ticker_id=ticker_id,
-                share_quantity=share_quantity,
-                share_price_cents=share_price_cents,
-                transaction_date=transaction_date
-            )
-            session.add(ledger)
-            session.commit()
-            return ledger.transaction_id
-
     def add_price_history(self, ticker_id: int, price_cents: int, timestamp: datetime | None = None) -> int:
-        """
-        Add a price history entry for the ticker and return the row ID.
-        """
-        with self._sessions() as session:
-            if timestamp is None:
-                timestamp = datetime.now(UTC)
-            price_history = PriceHistory(
-                ticker_id=ticker_id,
-                price_cents=price_cents,
-                timestamp=timestamp
-            )
+        """Saves a price for the ticker and returns its row ID."""
+        if timestamp is None:
+            timestamp = datetime.now(UTC)
+        with self._sessions.begin() as session:
+            price_history = PriceHistory(ticker_id=ticker_id, price_cents=price_cents, timestamp=timestamp)
             session.add(price_history)
-            session.commit()
+            session.flush()     # assigns row_id before the commit
             return price_history.row_id
 
     def get_or_create_ticker(self, symbol: str) -> int:
-        """
-        Get a ticker by its symbol, or create it if it doesn't exist.
-        Returns the ticker ID.
-        """
-        with self._sessions() as session:
-            ticker = session.scalar(
-                select(Ticker).where(Ticker.ticker == symbol.upper())
-            )
+        """The ticker's ID for symbol, creating the ticker the first time it's seen."""
+        with self._sessions.begin() as session:
+            ticker = session.scalar(select(Ticker).where(Ticker.ticker == symbol.upper()))
             if ticker is None:
                 ticker = Ticker(ticker=symbol.upper())
                 session.add(ticker)
-                session.commit()
+                session.flush()     # assigns ticker_id before the commit
             return ticker.ticker_id
 
-    def get_ticker(self, symbol: str) -> Ticker | None:
-        """Get a ticker by its symbol, or None if it doesn't exist."""
-        with self._sessions() as session:
-            return session.scalar(
-                select(Ticker).where(Ticker.ticker == symbol.upper())
-            )
-
     def get_all_tickers(self) -> list[Ticker]:
-        """Get all tickers."""
+        """Every ticker ever traded."""
         with self._sessions() as session:
             return list(session.scalars(select(Ticker)))
 
