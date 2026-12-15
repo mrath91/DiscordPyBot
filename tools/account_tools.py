@@ -17,19 +17,13 @@ import pandas as pd
 
 from db.store import Store
 from tools.stock_tools import get_share_price_cents
+from utils.money import format_cents, format_dollars
 
 # The tools AccountTools offers. They're built per reply, so this is how
 # startup can list them before any reply exists.
 TOOL_NAMES = (
     "open_account", "buy_stock", "sell_stock", "short_stock", "cover_short", "account_summary",
 )
-
-
-
-def _dollars(cents: int) -> str:
-    """12345 -> "$123.45"; negative amounts as "-$123.45"."""
-    sign = "-" if cents < 0 else ""
-    return f"{sign}${abs(cents) / 100:,.2f}"
 
 
 @dataclass
@@ -123,12 +117,6 @@ def _trade_tool(name: str, description: str) -> dict:
 _REPORT_ROWS_PER_BLOCK = 25
 
 
-def _money(dollars: float, signed: bool = False) -> str:
-    """1234.5 -> "$1,234.50"; signed adds + or -: "+$1,234.50", "-$3.00"."""
-    sign = ("+" if dollars >= 0 else "-") if signed else ("-" if dollars < 0 else "")
-    return f"{sign}${abs(dollars):,.2f}"
-
-
 def _discord_report(rows: list[dict], totals: dict, missing: list[str]) -> list[str]:
     """
     The account summary as Discord messages, ready to post as they are: totals,
@@ -137,15 +125,15 @@ def _discord_report(rows: list[dict], totals: dict, missing: list[str]) -> list[
     position lists are split over several messages, each a complete block.
     """
     labels = [
-        ("Cash", _money(totals["cash"])),
-        ("Long value", _money(totals["long_value"])),
-        ("Short to cover", _money(totals["short_value_to_cover"])),
-        ("Unrealized P/L", _money(totals["unrealized_pl"], signed=True)),
-        ("Realized P/L", _money(totals["realized_pl"], signed=True)),
-        ("Total value", _money(totals["total_value"])),
+        ("Cash", format_dollars(totals["cash"])),
+        ("Long value", format_dollars(totals["long_value"])),
+        ("Short to cover", format_dollars(totals["short_value_to_cover"])),
+        ("Unrealized P/L", format_dollars(totals["unrealized_pl"], signed=True)),
+        ("Realized P/L", format_dollars(totals["realized_pl"], signed=True)),
+        ("Total value", format_dollars(totals["total_value"])),
     ]
     if "min_cash_to_buy_or_short" in totals:
-        labels.append(("Min cash to trade", _money(totals["min_cash_to_buy_or_short"])))
+        labels.append(("Min cash to trade", format_dollars(totals["min_cash_to_buy_or_short"])))
     label_width = max(len(label) for label, _ in labels)
     value_width = max(len(value) for _, value in labels)
     summary = "\n".join(f"{label:<{label_width}}  {value:>{value_width}}" for label, value in labels)
@@ -289,7 +277,6 @@ class AccountTools:
     def open_account(self, arguments: dict) -> str:
         # Exclude account info from memory
         self.mem_exclude = True
-        # Implementation for opening an account goes here
         if self._has_account():
             return "Account already exists."
         self.store.add_cash(self.user_id, self.starting_cash_cents, arguments.get("note"))
@@ -368,19 +355,19 @@ class AccountTools:
         )
 
         parts = [
-            f"{rule['verb']} {_shares(quantity)} of {symbol} at {_dollars(price)} "
-            f"({'paid' if cash_change < 0 else 'received'} {_dollars(abs(cash_change))})."
+            f"{rule['verb']} {_shares(quantity)} of {symbol} at {format_cents(price)} "
+            f"({'paid' if cash_change < 0 else 'received'} {format_cents(abs(cash_change))})."
         ]
         realized = round(position.realized_cents - before.realized_cents)
         if not rule["opens"]:
-            parts.append(f"Realized {'gain' if realized >= 0 else 'loss'}: {_dollars(abs(realized))}.")
+            parts.append(f"Realized {'gain' if realized >= 0 else 'loss'}: {format_cents(abs(realized))}.")
         if position.shares > 0:
             parts.append(f"Now owns {_shares(position.shares)} of {symbol}.")
         elif position.shares < 0:
             parts.append(f"Now short {_shares(-position.shares)} of {symbol}.")
         else:
             parts.append(f"No {symbol} position left.")
-        parts.append(f"Cash: {_dollars(cash + cash_change)}.")
+        parts.append(f"Cash: {format_cents(cash + cash_change)}.")
         # Builds the updated account report, which is posted after the reply.
         # Its text for the model is dropped: the trade result above is enough.
         await self.account_summary()
@@ -418,12 +405,12 @@ class AccountTools:
                 return None
             most = math.floor((cash - max(0.0, needed)) / price)
             reason = (
-                f"their cash must stay above {_dollars(round(needed))} to cover their short positions"
-                if needed > 0 else f"they have {_dollars(cash)} in cash"
+                f"their cash must stay above {format_cents(round(needed))} to cover their short positions"
+                if needed > 0 else f"they have {format_cents(cash)} in cash"
             )
             return (
-                f"Not enough cash: {_shares(quantity)} of {symbol} at {_dollars(price)} costs "
-                f"{_dollars(round(quantity * price))}, and {reason}. "
+                f"Not enough cash: {_shares(quantity)} of {symbol} at {format_cents(price)} costs "
+                f"{format_cents(round(quantity * price))}, and {reason}. "
                 f"They can buy at most {_shares(max(0, most))}."
             )
 
@@ -436,9 +423,9 @@ class AccountTools:
             (cash - self.short_margin * (other_shorts + already_short * price)) / ((self.short_margin - 1) * price)
         )
         return (
-            f"Not enough cash to short {_shares(quantity)} of {symbol} at {_dollars(price)}: "
-            f"afterwards they'd need {_dollars(round(needed))} in cash ({self.short_margin:.0%} of their short "
-            f"positions) but would have {_dollars(round(cash_after))}. "
+            f"Not enough cash to short {_shares(quantity)} of {symbol} at {format_cents(price)}: "
+            f"afterwards they'd need {format_cents(round(needed))} in cash ({self.short_margin:.0%} of their short "
+            f"positions) but would have {format_cents(round(cash_after))}. "
             f"They can short at most {_shares(max(0, most))}."
         )
 
@@ -545,6 +532,4 @@ class AccountTools:
         return "\n\n".join(parts)
 
     def _has_account(self) -> bool:
-        # Implementation for checking if the user has an account goes here
-        entries = self.store.get_cash(self.user_id)
-        return bool(entries)
+        return self.store.has_account(self.user_id)

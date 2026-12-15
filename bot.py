@@ -112,7 +112,7 @@ class Bot(Client):
         await super().close()
 
     async def on_ready(self) -> None:
-        print(f"Connected as {self.user}")
+        log.info("Connected as %s", self.user)
 
     async def send_split(self, channel: Messageable, text: str) -> Message:
         """Send text to a channel in pieces of at most max_message_length; returns the last message."""
@@ -137,7 +137,8 @@ class Bot(Client):
         for user_id, chunks in reports:
             # One person's failure shouldn't stop everyone else's report
             try:
-                await channel.send(f"<@{user_id}>")
+                display_name = self.get_user(user_id).display_name if self.get_user(user_id) else str(user_id)
+                await channel.send(f"{display_name}'s account report:")
                 for chunk in chunks:
                     await self.send_split(channel, chunk)
             except Exception:

@@ -10,11 +10,11 @@ reply is done.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
-import datetime
+from datetime import datetime, tzinfo
 
 from discord import Message
 
+from bot import Send
 from db.data_models import Channel, Msg, User
 from db.store import Store
 from services.account_service import AccountService
@@ -22,10 +22,6 @@ from services.llm_service import LLMService
 from services.memory_service import MemoryService
 from tools.combined_tools import CombinedTools
 from utils.transcript import format_transcript
-
-# A function that posts text to the channel and returns the sent message.
-# The bot passes it in, so this service never needs the Discord client itself.
-Send = Callable[[str], Awaitable[Message]]
 
 
 def strip_speaker_prefix(reply: str, names: set[str]) -> str:
@@ -60,6 +56,7 @@ class MessageService:
         accounts: AccountService,
         chat_prompt: str,
         max_history: int = 50,
+        timezone: tzinfo | None = None,
     ) -> None:
         self.store = store
         self.chat_llm = chat_llm
@@ -67,6 +64,8 @@ class MessageService:
         self.accounts = accounts            # the trading game's rules and tools
         self.chat_prompt = chat_prompt      # instructions for the chat model (prompts/general_chat.md)
         self.max_history = max_history      # how many recent messages the model sees
+        # The timezone the model is told the date and time in (None: the machine's own)
+        self.timezone = timezone
         # One lock per channel, so messages in a channel are handled one at a
         # time, in order, while different channels don't wait on each other.
         self._locks: dict[int, asyncio.Lock] = {}
@@ -173,7 +172,8 @@ class MessageService:
         which keeps it clear who said what in a busy channel.
         """
         instructions = self.chat_prompt.format(
-            current_date=datetime.datetime.now(),
+            # e.g. "Monday, December 14, 2026, 17:05 PST". astimezone(None) is the machine's own zone.
+            current_date=datetime.now().astimezone(self.timezone).strftime("%A, %B %d, %Y, %H:%M %Z"),
             # The account rules, so the prompt always matches what the tools enforce
             **self.accounts.prompt_values(),
         )

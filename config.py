@@ -44,7 +44,7 @@ REPORT_SCHEDULE_TIMES: list[time] = [
 
 # When each ticker's closing price is saved to price_history, on weekdays.
 # In market time, so it can't drift if REPORT_TIMEZONE changes. US markets
-# close at 16:00 Eastern; the extra half hour lets the final price settle.
+# close at 16:00 Eastern; waiting a while after that lets the final price settle.
 MARKET_TIMEZONE: ZoneInfo = ZoneInfo("America/New_York")
 RECORD_CLOSE_TIME: time = time(hour=17, minute=30, tzinfo=MARKET_TIMEZONE)
 

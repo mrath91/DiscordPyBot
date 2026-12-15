@@ -8,8 +8,12 @@ with, so both always see the same price for a symbol.
 """
 from __future__ import annotations
 import asyncio
+import threading
+import time
 
 import yfinance as yf
+
+from utils.money import format_cents
 
 # The tools StockTools offers, for startup to list
 TOOL_NAMES = ("get_stock_price", "get_multiple_stock_prices", "get_stock_history", "compare_stocks")
@@ -20,11 +24,43 @@ _SYMBOL = {"type": "string", "description": "The stock's ticker symbol, e.g. AAP
 _PERIODS = ("1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max")
 
 
+# How long a fetched price is reused before asking yfinance again. One trade
+# looks a price up several times (the trade, the margin check, the report),
+# and scheduled reports look up the same stocks for everyone: within this
+# window they all get one fetch, and so all see the same price.
+PRICE_CACHE_SECONDS = 60
+
+# symbol -> (price in cents, when it was fetched, by time.monotonic)
+_price_cache: dict[str, tuple[int, float]] = {}
+# One lock per symbol: when several threads want the same price at once,
+# the first fetches it and the rest wait and then read it from the cache.
+# Different symbols are still fetched in parallel.
+_symbol_locks: dict[str, threading.Lock] = {}
+_symbol_locks_guard = threading.Lock()
+
+
 def get_share_price_cents(symbol: str) -> int | None:
     """
     The latest price for symbol, in cents, or None if it can't be found.
-    Blocks while it fetches: call it with asyncio.to_thread from async code.
+    A price fetched in the last PRICE_CACHE_SECONDS is reused. Blocks while
+    it fetches: call it with asyncio.to_thread from async code.
     """
+    symbol = symbol.strip().upper()
+    with _symbol_locks_guard:
+        lock = _symbol_locks.setdefault(symbol, threading.Lock())
+    with lock:
+        cached = _price_cache.get(symbol)
+        if cached is not None and time.monotonic() - cached[1] < PRICE_CACHE_SECONDS:
+            return cached[0]
+        price = _fetch_price_cents(symbol)
+        # Only real prices are kept: a failed lookup is tried again next time
+        if price is not None:
+            _price_cache[symbol] = (price, time.monotonic())
+        return price
+
+
+def _fetch_price_cents(symbol: str) -> int | None:
+    """The latest price for symbol from yfinance, in cents, or None. Blocks; no cache."""
     try:
         ticker = yf.Ticker(symbol)
         # Today's data; empty if the symbol is invalid (or, rarely, before the market opens)
@@ -168,7 +204,7 @@ class StockTools:
         [price] = await self._prices([symbol])
         if price is None:
             return f"Couldn't get a price for {symbol}. Check the symbol."
-        return f"{symbol}: ${price / 100:,.2f}"
+        return f"{symbol}: {format_cents(price)}"
 
     async def get_multiple_stock_prices(self, symbols) -> str:
         # The model sometimes sends one symbol, or a comma-separated string
@@ -179,7 +215,7 @@ class StockTools:
         symbols = list(dict.fromkeys(_symbol(s) for s in symbols))
         prices = await self._prices(symbols)
         return "\n".join(
-            f"{symbol}: ${price / 100:,.2f}" if price is not None else f"{symbol}: no price found"
+            f"{symbol}: {format_cents(price)}" if price is not None else f"{symbol}: no price found"
             for symbol, price in zip(symbols, prices)
         )
 
@@ -193,7 +229,7 @@ class StockTools:
         missing = [s for s, p in ((symbol1, price1), (symbol2, price2)) if p is None]
         if missing:
             return f"Couldn't get a price for {' or '.join(missing)}, so they can't be compared."
-        first, second = f"{symbol1} (${price1 / 100:,.2f})", f"{symbol2} (${price2 / 100:,.2f})"
+        first, second = f"{symbol1} ({format_cents(price1)})", f"{symbol2} ({format_cents(price2)})"
         if price1 == price2:
-            return f"{symbol1} and {symbol2} have the same price (${price1 / 100:,.2f})."
+            return f"{symbol1} and {symbol2} have the same price ({format_cents(price1)})."
         return f"{first} is {'higher' if price1 > price2 else 'lower'} than {second}."

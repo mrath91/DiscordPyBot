@@ -16,7 +16,7 @@ that are due). Everything else is internal.
 from __future__ import annotations
 
 import asyncio
-import traceback
+import logging
 from collections.abc import Coroutine
 
 from db.data_models import Channel, Msg, User
@@ -24,6 +24,9 @@ from db.store import Store
 from services.llm_service import LLMService
 from tools.memory_tools import MemoryTools, clean_fact, strip_account_lines
 from utils.transcript import format_transcript
+
+log = logging.getLogger(__name__)
+
 
 def clean_summary(reply: str) -> str | None:
     """
@@ -197,8 +200,7 @@ class MemoryService:
                     await self._extract_for(author_id, readable, public)
                 except Exception:
                     failed = True
-                    print(f"Memory extraction for user {author_id} failed:")
-                    traceback.print_exc()
+                    log.exception("Memory extraction for user %s failed", author_id)
             if failed:
                 return
 
@@ -236,7 +238,7 @@ class MemoryService:
         for fact in facts:
             self.store.append_memory_fact(author_id, public, fact)
         if facts:
-            print(f"Memory extraction saved {len(facts)} fact(s) for {name}")
+            log.info("Memory extraction saved %d fact(s) for %s", len(facts), name)
         return len(facts)
 
     async def rewrite_memory(self, user: User, public: bool) -> None:
@@ -274,7 +276,7 @@ class MemoryService:
                 summary = strip_account_lines(summary)
             problem = self._summary_problem(summary, strip_account_lines(current))
             if problem:
-                print(f"Memory rewrite for {user.display_name} not saved: {problem}")
+                log.warning("Memory rewrite for %s not saved: %s", user.display_name, problem)
                 return
             self.store.replace_memory(user.user_id, public, rewritten_from=current, summary=summary)
         finally:
@@ -296,7 +298,7 @@ class MemoryService:
         return None
 
     def _run_in_background(self, job: Coroutine) -> None:
-        """Starts a job without waiting for it; any error it raises is printed."""
+        """Starts a job without waiting for it; any error it raises is logged."""
         task = asyncio.create_task(job)
         self._background_tasks.add(task)
         task.add_done_callback(self._background_task_done)
@@ -304,5 +306,4 @@ class MemoryService:
     def _background_task_done(self, task: asyncio.Task) -> None:
         self._background_tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:
-            print("Background task failed:")
-            traceback.print_exception(task.exception())
+            log.error("Background task failed", exc_info=task.exception())
