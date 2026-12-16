@@ -19,8 +19,9 @@ Send = Callable[[str], Awaitable[Message]]
 # know what's behind it: __main__.py passes in MessageService.handle.
 Handler = Callable[[Message, Send], Awaitable[None]]
 
-# Returns (user_id, report_chunks) for every account. The bot doesn't know
-# where the reports come from; it only posts them.
+# Returns (user_id, report_chunks) for every account, the chunks ready to post
+# as they are (heading included). The bot doesn't know where the reports come
+# from; it only posts them. user_id is only for logging failures.
 ReportSource = Callable[[], Awaitable[list[tuple[int, list[str]]]]]
 
 # A job the bot runs on a schedule without posting anything, e.g. saving the
@@ -137,13 +138,11 @@ class Bot(Client):
         for user_id, chunks in reports:
             # One person's failure shouldn't stop everyone else's report
             try:
-                display_name = self.get_user(user_id).display_name if self.get_user(user_id) else str(user_id)
-                await channel.send(f"{display_name}'s account report:")
                 for chunk in chunks:
                     await self.send_split(channel, chunk)
             except Exception:
                 log.exception("Couldn't post the account report for user %s", user_id)
-                
+
             # Modest sleep timer to not overwhelm Discord message limits
             await asyncio.sleep(1)
 

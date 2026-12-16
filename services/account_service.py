@@ -60,7 +60,12 @@ class AccountService:
         }
 
     async def scheduled_reports(self) -> list[tuple[int, list[str]]]:
-        """Every account's Discord-ready report, for the bot's scheduled posts."""
+        """
+        Every account's Discord-ready report, for the bot's scheduled posts,
+        each starting with a heading that names whose it is. The name comes
+        from the database (saved with each message), so it doesn't depend on
+        what Discord happens to have cached.
+        """
         user_ids = self.store.account_user_ids()
         # All accounts at once: each summary fetches its prices in threads,
         # so running them together is much faster than one after another
@@ -73,8 +78,13 @@ class AccountService:
             if isinstance(result, BaseException):
                 log.error("Couldn't build the report for user %s", user_id, exc_info=result)
             elif result:
-                reports.append((user_id, result))
+                reports.append((user_id, [f"**{self._name_of(user_id)}'s account report**", *result]))
         return reports
+
+    def _name_of(self, user_id: int) -> str:
+        """The user's display name as last saved, or their ID if they were never saved."""
+        user = self.store.get_user(user_id)
+        return user.display_name if user is not None else f"User {user_id}"
 
     async def _report_for(self, user_id: int) -> list[str]:
         tools = self.tools_for(user_id)
