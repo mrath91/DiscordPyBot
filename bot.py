@@ -180,6 +180,10 @@ class Bot(Client):
         if message.guild is None:
             return True
 
+        if message.clean_content.startswith("!"):
+            # Commands are handled by the bot framework, not the handler
+            return False
+
         # Answer when mentioned, or anything in a channel set up for the bot
         return self.user.mentioned_in(message) or str(message.channel.id) in self.channel_ids
 
