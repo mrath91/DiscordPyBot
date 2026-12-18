@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, tzinfo
+import logging
 
 from discord import Message
 
@@ -22,6 +23,8 @@ from services.llm_service import LLMService
 from services.memory_service import MemoryService
 from tools.combined_tools import CombinedTools
 from utils.transcript import format_transcript
+
+log = logging.getLogger(__name__)
 
 
 def strip_speaker_prefix(reply: str, names: set[str]) -> str:
@@ -142,18 +145,31 @@ class MessageService:
         async with self._lock_for(channel.channel_id):
             # Show "Bot is typing..." until the reply has been sent
             async with message.channel.typing():
-                reply, reports, mem_exclude = await self.generate_reply(channel, user, msg)
-                # An account tool ran: keep the incoming message out of memory too
+                try:
+                    reply, reports, mem_exclude = await self.generate_reply(channel, user, msg)
+                except Exception:
+                    log.exception("Error generating reply")
+                    reply = "Whoa. Looks like my brain got scrambled there for a minute."
+                    reports = []
+                    mem_exclude = True
+                # An account tool ran, or the reply failed: keep the incoming
+                # message out of memory too
                 if mem_exclude:
                     self.store.mem_exclude_true(msg.discord_id)
                 sent = await send(reply)
                 # Reports the tools built (e.g. the account summary) go out as is,
-                # after the reply, so their layout never depends on the model
+                # after the reply, so their layout never depends on the model.
+                # One failing doesn't stop the rest.
+                posted_report = False
                 for report in reports:
-                    await send(report)
+                    try:
+                        await send(report)
+                        posted_report = True
+                    except Exception:
+                        log.exception("Error sending a report")
             # Only a placeholder for the report is saved: its numbers go out of
             # date, and the model must look them up again rather than reuse them
-            saved = reply + ("\n[Posted the account report]" if reports else "")
+            saved = reply + ("\n[Posted the account report]" if posted_report else "")
             self._save_reply(sent, saved, channel, user, mem_exclude)
 
         # After the lock, so the next message in this channel doesn't wait
