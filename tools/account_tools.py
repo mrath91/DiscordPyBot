@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import math
 from dataclasses import dataclass
-from datetime import datetime, UTC
+from datetime import datetime, time, tzinfo, UTC
 
 import pandas as pd
 
@@ -141,7 +141,7 @@ def _discord_report(rows: list[dict], totals: dict, missing: list[str]) -> list[
     time = datetime.now(UTC).strftime("%H:%M UTC")
     messages = [f"**Account summary** (prices as of {time})\n```\n{summary}\n```"]
 
-    columns = ["", "Shares", "Avg", "Price", "Value", "P/L", "P/L %"]
+    columns = ["Ticker", "Shares", "Avg Cost", "Last Close", "Price", "Value", "P/L", "P/L %"]
     for side, title in (("long", "Owned"), ("short", "Short")):
         side_rows = [r for r in rows if r["side"] == side]
         if not side_rows:
@@ -151,6 +151,7 @@ def _discord_report(rows: list[dict], totals: dict, missing: list[str]) -> list[
                 r["symbol"],
                 f"{r['shares']:g}",
                 f"{r['avg_price']:,.2f}",
+                "n/a" if pd.isna(r["last_close"]) else f"{r['last_close']:,.2f}",
                 "n/a" if pd.isna(r["current_price"]) else f"{r['current_price']:,.2f}",
                 # A short's value is what it would cost to cover, shown as a positive amount
                 f"{abs(r['market_value']):,.2f}",
@@ -186,6 +187,7 @@ class AccountTools:
 
     def __init__(
         self, store: Store, user_id: int, starting_cash_cents: int, short_margin: float,
+        market_timezone: tzinfo,
     ) -> None:
         self.store = store
         self.user_id = user_id      # whose account: the person being answered
@@ -193,6 +195,8 @@ class AccountTools:
         # Cash needed before buying or shorting, as a multiple of all short
         # positions' value. Over 1: AccountService checks it at startup.
         self.short_margin = short_margin
+        # The market's timezone: "last close" is the latest close from before today there
+        self.market_timezone = market_timezone
         # Finished, Discord-ready reports to post after the model's reply, as is.
         # The model only comments on them, so their layout never depends on it.
         self.reports: list[str] = []
@@ -447,6 +451,12 @@ class AccountTools:
         prices = await asyncio.gather(*(
             asyncio.to_thread(get_share_price_cents, p.symbol) for p in open_positions
         ))
+        # The closes the bot records each evening (see AccountService.record_daily_close).
+        # A stock bought today has none yet, so it shows n/a.
+        start_of_today = datetime.combine(
+            datetime.now(self.market_timezone).date(), time(), tzinfo=self.market_timezone,
+        )
+        last_closes = self.store.last_closes([p.symbol for p in open_positions], before=start_of_today)
 
         rows = []
         missing: list[str] = []
@@ -464,13 +474,14 @@ class AccountTools:
                 "side": "long" if position.shares > 0 else "short",
                 "shares": abs(position.shares),
                 "avg_price": position.average_cents / 100,
+                "last_close": last_closes[position.symbol] / 100 if position.symbol in last_closes else float("nan"),
                 "current_price": price / 100 if price is not None else float("nan"),
                 "market_value": value / 100,
                 "unrealized_pl": (value - cost) / 100,
                 "unrealized_pct": (value - cost) / abs(cost) * 100 if cost else 0.0,
             })
         table = pd.DataFrame(rows, columns=[
-            "symbol", "side", "shares", "avg_price", "current_price",
+            "symbol", "side", "shares", "avg_price", "last_close", "current_price",
             "market_value", "unrealized_pl", "unrealized_pct",
         ])
 
@@ -499,6 +510,7 @@ class AccountTools:
                 formatters={
                     "shares": "{:g}".format,
                     "avg_price": "{:.2f}".format,
+                    "last_close": lambda v: "n/a" if pd.isna(v) else f"{v:.2f}",
                     "current_price": lambda v: "n/a" if pd.isna(v) else f"{v:.2f}",
                     "market_value": "{:.2f}".format,
                     "unrealized_pl": "{:+.2f}".format,

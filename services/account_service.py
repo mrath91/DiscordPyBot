@@ -47,6 +47,7 @@ class AccountService:
         return AccountTools(
             self.store, user_id,
             starting_cash_cents=self.starting_cash_cents, short_margin=self.short_margin,
+            market_timezone=self.market_timezone,
         )
 
     def prompt_values(self) -> dict[str, str]:

@@ -395,6 +395,28 @@ class Store:
             session.flush()     # assigns row_id before the commit
             return price_history.row_id
 
+    def last_closes(self, symbols: list[str], before: datetime) -> dict[str, int]:
+        """
+        Each symbol's latest saved price from before `before`, in cents.
+        Symbols with no saved price are left out.
+        """
+        # SQLite keeps no timezone, and timestamps are saved in UTC
+        before = before.astimezone(UTC).replace(tzinfo=None)
+        closes = {}
+        with self._sessions() as session:
+            # One small query per symbol, each served by the (ticker_id, timestamp) index
+            for symbol in symbols:
+                price = session.scalar(
+                    select(PriceHistory.price_cents)
+                    .join(Ticker, PriceHistory.ticker_id == Ticker.ticker_id)
+                    .where(Ticker.ticker == symbol.upper(), PriceHistory.timestamp < before)
+                    .order_by(PriceHistory.timestamp.desc())
+                    .limit(1)
+                )
+                if price is not None:
+                    closes[symbol] = price
+        return closes
+
     def get_or_create_ticker(self, symbol: str) -> int:
         """The ticker's ID for symbol, creating the ticker the first time it's seen."""
         with self._sessions.begin() as session:
