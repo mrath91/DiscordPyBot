@@ -86,7 +86,7 @@ ACCOUNT_SHORT_MARGIN: float = 1.5
 # LLM configuration
 CHAT_MODEL = "gpt-oss:20b"
 THINK = "low"
-TEMPERATURE = 0.7
+TEMPERATURE = 1.0
 LLM_OPTIONS: dict = {}
 MAX_TOOL_CALLS: int = 8
 
