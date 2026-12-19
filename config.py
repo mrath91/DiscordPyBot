@@ -84,6 +84,17 @@ ACCOUNT_STARTING_CASH_CENTS: int = 10_000_000
 ACCOUNT_SHORT_MARGIN: float = 1.5
 
 # LLM configuration
+# Which server runs the model: "ollama", or "openai" for an OpenAI-compatible
+# server (llama.cpp's llama-server, started with --jinja so tools work).
+LLM_BACKEND: str = os.environ.get("LLM_BACKEND", "ollama")
+# The server's address. Empty means the backend's default: Ollama on this
+# machine. For llama-server, e.g. http://localhost:8080/v1
+LLM_BASE_URL: str | None = os.environ.get("LLM_BASE_URL") or (
+    "http://localhost:8080/v1" if LLM_BACKEND == "openai" else None
+)
+# Only checked if llama-server was started with --api-key
+LLM_API_KEY: str | None = os.environ.get("LLM_API_KEY") or None
+# llama-server runs the one model it was started with and ignores this name
 CHAT_MODEL = "gpt-oss:20b"
 THINK = "low"
 TEMPERATURE = 1.0

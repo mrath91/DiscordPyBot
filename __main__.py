@@ -39,6 +39,9 @@ async def run() -> None:
         store = Store(engine)
         chat_llm = LLMService(
             model=config.CHAT_MODEL,
+            backend=config.LLM_BACKEND,
+            base_url=config.LLM_BASE_URL,
+            api_key=config.LLM_API_KEY,
             think=config.THINK,
             max_tool_calls=config.MAX_TOOL_CALLS,
             # TEMPERATURE, plus anything extra in LLM_OPTIONS (which wins if both set it)
@@ -48,6 +51,9 @@ async def run() -> None:
         # Extracts facts and rewrites memory summaries: same model, no tools, low temperature
         memory_llm = LLMService(
             model=config.CHAT_MODEL,
+            backend=config.LLM_BACKEND,
+            base_url=config.LLM_BASE_URL,
+            api_key=config.LLM_API_KEY,
             think=config.THINK,
             options={"temperature": config.MEMORY_TEMPERATURE, **config.LLM_OPTIONS},
         )
