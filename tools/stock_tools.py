@@ -16,12 +16,23 @@ import yfinance as yf
 from utils.money import format_cents
 
 # The tools StockTools offers, for startup to list
-TOOL_NAMES = ("get_stock_price", "get_multiple_stock_prices", "get_stock_history", "compare_stocks")
+TOOL_NAMES = ("get_stock_prices", "get_stock_histories", "compare_stocks")
 
 _SYMBOL = {"type": "string", "description": "The stock's ticker symbol, e.g. AAPL."}
 
-# The periods yfinance accepts for history
-_PERIODS = ("1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max")
+# The periods yfinance accepts for history, and the spacing of the rows for
+# each. Longer periods get wider spacing, so no stock's history runs past
+# about 130 rows and a few stocks at once still fit the model's context.
+_PERIOD_INTERVALS = {
+    "1d": "1d", "5d": "1d", "1mo": "1d", "3mo": "1d", "6mo": "1d",
+    "ytd": "1wk", "1y": "1wk", "2y": "1wk",
+    "5y": "1mo", "10y": "1mo",
+    "max": "3mo",
+}
+_PERIODS = tuple(_PERIOD_INTERVALS)
+_INTERVAL_NAMES = {"1d": "daily", "1wk": "weekly", "1mo": "monthly", "3mo": "quarterly"}
+# Most stocks one history call returns, to keep its result a sensible size
+MAX_HISTORY_SYMBOLS = 5
 
 
 # How long a fetched price is reused before asking yfinance again. One trade
@@ -86,16 +97,38 @@ def _symbol(value) -> str:
     return symbol
 
 
+def _symbols(value) -> list[str]:
+    """
+    A list-of-symbols argument, checked, with duplicates removed. Raises
+    ValueError with a message for the model.
+    """
+    # The model sometimes sends one symbol, or a comma-separated string
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, list) or not value:
+        raise ValueError("symbols must be a list of ticker symbols, e.g. [\"AAPL\", \"MSFT\"].")
+    return list(dict.fromkeys(_symbol(s) for s in value))
+
+
 def _history_csv(symbol: str, period: str) -> str:
-    """symbol's daily history over period as CSV. Blocks while it fetches."""
+    """
+    symbol's price history over period, as CSV headed by the symbol, so
+    several can be told apart in one result. Blocks while it fetches.
+    """
+    interval = _PERIOD_INTERVALS[period]
     try:
-        data = yf.Ticker(symbol).history(period=period)
+        data = yf.Ticker(symbol).history(period=period, interval=interval)
     except Exception as e:
-        return f"Couldn't get history for {symbol}: {e}"
+        return f"{symbol}: couldn't get its history ({e})."
     if data.empty:
-        return f"No historical data found for {symbol} over {period}."
-    # Two decimals are plenty for prices, and keep the result short for the model
-    return data.round(2).to_csv()
+        return f"{symbol}: no history found over {period}."
+    # Only the columns worth reading: Dividends and Stock Splits are almost
+    # always 0. Two decimals are plenty for prices.
+    data = data[["Open", "High", "Low", "Close", "Volume"]].round(2)
+    # Dates only: the index's times and timezone are the same on every row
+    data.index = data.index.strftime("%Y-%m-%d")
+    data.index.name = "Date"
+    return f"{symbol} ({_INTERVAL_NAMES[interval]}, {period}):\n{data.to_csv()}"
 
 
 class StockTools:
@@ -110,20 +143,8 @@ class StockTools:
         return [{
             "type": "function",
             "function": {
-                "name": "get_stock_price",
-                "description": "Get the current price of one stock, in USD.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {"symbol": _SYMBOL},
-                    "required": ["symbol"],
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "get_multiple_stock_prices",
-                "description": "Get the current prices of several stocks at once, in USD.",
+                "name": "get_stock_prices",
+                "description": "Get the current prices of one or more stocks at once, in USD.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -140,22 +161,27 @@ class StockTools:
         {
             "type": "function",
             "function": {
-                "name": "get_stock_history",
+                "name": "get_stock_histories",
                 "description": (
-                    "Get a stock's daily prices (open, high, low, close, volume) over a "
-                    "period, as CSV."
+                    "Get one or more stocks' price history (open, high, low, close, volume) over "
+                    "a period, as CSV: daily rows up to 6mo, weekly up to 2y, monthly or "
+                    f"quarterly beyond. At most {MAX_HISTORY_SYMBOLS} stocks per call."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "symbol": _SYMBOL,
+                        "symbols": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "The stocks' ticker symbols, e.g. [\"AAPL\", \"MSFT\"].",
+                        },
                         "period": {
                             "type": "string",
                             "enum": list(_PERIODS),
                             "description": "How far back to go. Defaults to 1mo.",
                         },
                     },
-                    "required": ["symbol"],
+                    "required": ["symbols"],
                 },
             },
         },
@@ -178,13 +204,11 @@ class StockTools:
         call comes back as text too, so the model can correct itself.
         """
         try:
-            if name == "get_stock_price":
-                return await self.get_stock_price(_symbol(arguments.get("symbol")))
-            if name == "get_multiple_stock_prices":
-                return await self.get_multiple_stock_prices(arguments.get("symbols"))
-            if name == "get_stock_history":
-                return await self.get_stock_history(
-                    _symbol(arguments.get("symbol")), arguments.get("period") or "1mo"
+            if name == "get_stock_prices":
+                return await self.get_stock_prices(_symbols(arguments.get("symbols")))
+            if name == "get_stock_histories":
+                return await self.get_stock_histories(
+                    _symbols(arguments.get("symbols")), arguments.get("period") or "1mo"
                 )
             if name == "compare_stocks":
                 return await self.compare_stocks(
@@ -200,29 +224,26 @@ class StockTools:
             asyncio.to_thread(get_share_price_cents, symbol) for symbol in symbols
         )))
 
-    async def get_stock_price(self, symbol: str) -> str:
-        [price] = await self._prices([symbol])
-        if price is None:
-            return f"Couldn't get a price for {symbol}. Check the symbol."
-        return f"{symbol}: {format_cents(price)}"
-
-    async def get_multiple_stock_prices(self, symbols) -> str:
-        # The model sometimes sends one symbol, or a comma-separated string
-        if isinstance(symbols, str):
-            symbols = symbols.split(",")
-        if not isinstance(symbols, list) or not symbols:
-            raise ValueError("symbols must be a list of ticker symbols, e.g. [\"AAPL\", \"MSFT\"].")
-        symbols = list(dict.fromkeys(_symbol(s) for s in symbols))
+    async def get_stock_prices(self, symbols: list[str]) -> str:
         prices = await self._prices(symbols)
         return "\n".join(
             f"{symbol}: {format_cents(price)}" if price is not None else f"{symbol}: no price found"
             for symbol, price in zip(symbols, prices)
         )
 
-    async def get_stock_history(self, symbol: str, period: str) -> str:
+    async def get_stock_histories(self, symbols: list[str], period: str) -> str:
         if period not in _PERIODS:
             raise ValueError(f"period must be one of {', '.join(_PERIODS)}.")
-        return await asyncio.to_thread(_history_csv, symbol, period)
+        if len(symbols) > MAX_HISTORY_SYMBOLS:
+            raise ValueError(
+                f"at most {MAX_HISTORY_SYMBOLS} stocks per call; split them over several calls."
+            )
+        # Every stock at once, each fetch in its own thread
+        results = await asyncio.gather(*(
+            asyncio.to_thread(_history_csv, symbol, period) for symbol in symbols
+        ))
+        # A blank line between stocks, so each CSV ends clearly
+        return "\n\n".join(result.strip() for result in results)
 
     async def compare_stocks(self, symbol1: str, symbol2: str) -> str:
         price1, price2 = await self._prices([symbol1, symbol2])
