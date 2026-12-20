@@ -1,7 +1,8 @@
 """
 The tools the chat model calls for public stock data: current prices, price
-history and comparisons. No user is involved, so one instance serves every
-reply (see __main__.py).
+history and comparisons. No user is involved, but a fresh instance is made
+for every reply (see MessageService), because the history tool leaves a
+finished table behind for that reply to post.
 
 get_share_price_cents is also what the trading-account tools price trades
 with, so both always see the same price for a symbol.
@@ -13,15 +14,28 @@ import time
 
 import yfinance as yf
 
-from utils.money import format_cents
+from dataclasses import dataclass
+
+from utils.money import format_cents, format_dollars
 
 # The tools StockTools offers, for startup to list
-TOOL_NAMES = ("get_stock_price", "get_multiple_stock_prices", "get_stock_history", "compare_stocks")
+TOOL_NAMES = ("get_stock_prices", "get_stock_histories", "compare_stocks")
 
 _SYMBOL = {"type": "string", "description": "The stock's ticker symbol, e.g. AAPL."}
 
-# The periods yfinance accepts for history
-_PERIODS = ("1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max")
+# The periods yfinance accepts for history, and the spacing of the rows for
+# each. Longer periods get wider spacing, so no stock's history runs past
+# about 130 rows and a few stocks at once still fit the model's context.
+_PERIOD_INTERVALS = {
+    "1d": "1d", "5d": "1d", "1mo": "1d", "3mo": "1d", "6mo": "1d",
+    "ytd": "1wk", "1y": "1wk", "2y": "1wk",
+    "5y": "1mo", "10y": "1mo",
+    "max": "3mo",
+}
+_PERIODS = tuple(_PERIOD_INTERVALS)
+_INTERVAL_NAMES = {"1d": "daily", "1wk": "weekly", "1mo": "monthly", "3mo": "quarterly"}
+# Most stocks one history call returns, to keep its result a sensible size
+MAX_HISTORY_SYMBOLS = 5
 
 
 # How long a fetched price is reused before asking yfinance again. One trade
@@ -86,23 +100,161 @@ def _symbol(value) -> str:
     return symbol
 
 
-def _history_csv(symbol: str, period: str) -> str:
-    """symbol's daily history over period as CSV. Blocks while it fetches."""
+def _symbols(value) -> list[str]:
+    """
+    A list-of-symbols argument, checked, with duplicates removed. Raises
+    ValueError with a message for the model.
+    """
+    # The model sometimes sends one symbol, or a comma-separated string
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, list) or not value:
+        raise ValueError("symbols must be a list of ticker symbols, e.g. [\"AAPL\", \"MSFT\"].")
+    return list(dict.fromkeys(_symbol(s) for s in value))
+
+
+@dataclass
+class _Row:
+    """One row of a stock's history: a day, week, month or quarter."""
+    date: str
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: int
+
+
+@dataclass
+class _History:
+    """One stock's price over a period: every row, and what's worth saying about them."""
+    symbol: str
+    rows: list[_Row]
+    first_date: str
+    last_date: str
+    start: float        # the first row's open: the price when the period began
+    end: float          # the last row's close: the latest price in it
+    high: float
+    high_date: str
+    low: float
+    low_date: str
+
+    @property
+    def change(self) -> float:
+        return self.end - self.start
+
+    @property
+    def change_pct(self) -> float:
+        return self.change / self.start * 100 if self.start else 0.0
+
+
+def _history(symbol: str, period: str) -> _History | str:
+    """
+    symbol's price history over period, summarized, or a message saying
+    why there isn't one. Blocks while it fetches.
+    """
     try:
-        data = yf.Ticker(symbol).history(period=period)
+        data = yf.Ticker(symbol).history(period=period, interval=_PERIOD_INTERVALS[period])
     except Exception as e:
-        return f"Couldn't get history for {symbol}: {e}"
+        return f"{symbol}: couldn't get its history ({e})."
     if data.empty:
-        return f"No historical data found for {symbol} over {period}."
-    # Two decimals are plenty for prices, and keep the result short for the model
-    return data.round(2).to_csv()
+        return f"{symbol}: no history found over {period}."
+    dates = data.index.strftime("%Y-%m-%d")
+    high_at, low_at = data["High"].to_numpy().argmax(), data["Low"].to_numpy().argmin()
+    return _History(
+        symbol=symbol,
+        rows=[
+            _Row(date, float(r.Open), float(r.High), float(r.Low), float(r.Close), int(r.Volume))
+            for date, r in zip(dates, data.itertuples())
+        ],
+        first_date=dates[0],
+        last_date=dates[-1],
+        start=float(data["Open"].iloc[0]),
+        end=float(data["Close"].iloc[-1]),
+        high=float(data["High"].iloc[high_at]),
+        high_date=dates[high_at],
+        low=float(data["Low"].iloc[low_at]),
+        low_date=dates[low_at],
+    )
+
+
+def _history_text(h: _History) -> str:
+    """One stock's summary as a line the model can read and quote."""
+    return (
+        f"{h.symbol}: {h.first_date} to {h.last_date}, started at {format_dollars(h.start)}, "
+        f"ended at {format_dollars(h.end)}, change {format_dollars(h.change, signed=True)} "
+        f"({h.change_pct:+.1f}%); high {format_dollars(h.high)} on {h.high_date}, "
+        f"low {format_dollars(h.low)} on {h.low_date}."
+    )
+
+
+# Rows per code block in a history table. Each row is about 70 characters,
+# so a block stays well inside Discord's 2,000-character message limit, and
+# a month of daily rows (about 21 trading days) fits in one message.
+_HISTORY_ROWS_PER_BLOCK = 25
+
+
+def _volume(shares: int) -> str:
+    """52_300_000 -> "52.3M": full share counts would make the table too wide."""
+    for size, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if shares >= size:
+            return f"{shares / size:.1f}{suffix}"
+    return str(shares)
+
+
+def _history_table(h: _History, period: str) -> list[str]:
+    """
+    One stock's history as Discord messages, ready to post as they are: a
+    row per date in code blocks, which Discord shows in a monospace font so
+    the columns line up. A long history is split over several messages,
+    each a complete block. Change % is each row's close against the row
+    before's (the first row's against its own open).
+    """
+    columns = ["Date", "Open", "High", "Low", "Close", "Change", "Volume"]
+    cells = [columns]
+    previous = h.rows[0].open
+    for row in h.rows:
+        change = (row.close - previous) / previous * 100 if previous else 0.0
+        cells.append([
+            row.date,
+            f"{row.open:,.2f}",
+            f"{row.high:,.2f}",
+            f"{row.low:,.2f}",
+            f"{row.close:,.2f}",
+            f"{change:+.1f}%",
+            _volume(row.volume),
+        ])
+        previous = row.close
+    widths = [max(len(row[i]) for row in cells) for i in range(len(columns))]
+    lines = [
+        "  ".join(cell.ljust(widths[i]) if i == 0 else cell.rjust(widths[i]) for i, cell in enumerate(row))
+        for row in cells
+    ]
+    header, body = lines[0], lines[1:]
+
+    interval = _INTERVAL_NAMES[_PERIOD_INTERVALS[period]]
+    title = (
+        f"**{h.symbol}: {period}** ({interval}) {format_dollars(h.start)} to {format_dollars(h.end)}, "
+        f"{format_dollars(h.change, signed=True)} ({h.change_pct:+.1f}%)"
+    )
+    messages = []
+    for start in range(0, len(body), _HISTORY_ROWS_PER_BLOCK):
+        chunk = body[start:start + _HISTORY_ROWS_PER_BLOCK]
+        heading = title if start == 0 else f"**{h.symbol}: {period}** (continued)"
+        messages.append(f"{heading}\n```\n{header}\n" + "\n".join(chunk) + "\n```")
+    return messages
 
 
 class StockTools:
     """
-    Public stock-data tools. Fits LLMService's Tools protocol
+    Public stock-data tools for one reply. Fits LLMService's Tools protocol
     (ollama_tools + call), like every toolset in tools/.
     """
+
+    def __init__(self) -> None:
+        # Finished, Discord-ready messages (history tables) to post after the
+        # model's reply, as is, in order.
+        # The model only comments on them, so their layout never depends on it.
+        self.reports: list[str] = []
 
     def ollama_tools(self) -> list[dict]:
         """This toolset's tools, in the format Ollama's chat(tools=...) expects."""
@@ -110,20 +262,8 @@ class StockTools:
         return [{
             "type": "function",
             "function": {
-                "name": "get_stock_price",
-                "description": "Get the current price of one stock, in USD.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {"symbol": _SYMBOL},
-                    "required": ["symbol"],
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "get_multiple_stock_prices",
-                "description": "Get the current prices of several stocks at once, in USD.",
+                "name": "get_stock_prices",
+                "description": "Get the current prices of one or more stocks at once, in USD.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -140,22 +280,27 @@ class StockTools:
         {
             "type": "function",
             "function": {
-                "name": "get_stock_history",
+                "name": "get_stock_histories",
                 "description": (
-                    "Get a stock's daily prices (open, high, low, close, volume) over a "
-                    "period, as CSV."
+                    "Get how one or more stocks did over a period: start and end price, "
+                    "change, and the high and low with their dates. A table of every row is posted "
+                    f"for them after your reply. At most {MAX_HISTORY_SYMBOLS} stocks per call."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "symbol": _SYMBOL,
+                        "symbols": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "The stocks' ticker symbols, e.g. [\"AAPL\", \"MSFT\"].",
+                        },
                         "period": {
                             "type": "string",
                             "enum": list(_PERIODS),
                             "description": "How far back to go. Defaults to 1mo.",
                         },
                     },
-                    "required": ["symbol"],
+                    "required": ["symbols"],
                 },
             },
         },
@@ -178,13 +323,11 @@ class StockTools:
         call comes back as text too, so the model can correct itself.
         """
         try:
-            if name == "get_stock_price":
-                return await self.get_stock_price(_symbol(arguments.get("symbol")))
-            if name == "get_multiple_stock_prices":
-                return await self.get_multiple_stock_prices(arguments.get("symbols"))
-            if name == "get_stock_history":
-                return await self.get_stock_history(
-                    _symbol(arguments.get("symbol")), arguments.get("period") or "1mo"
+            if name == "get_stock_prices":
+                return await self.get_stock_prices(_symbols(arguments.get("symbols")))
+            if name == "get_stock_histories":
+                return await self.get_stock_histories(
+                    _symbols(arguments.get("symbols")), arguments.get("period") or "1mo"
                 )
             if name == "compare_stocks":
                 return await self.compare_stocks(
@@ -200,29 +343,36 @@ class StockTools:
             asyncio.to_thread(get_share_price_cents, symbol) for symbol in symbols
         )))
 
-    async def get_stock_price(self, symbol: str) -> str:
-        [price] = await self._prices([symbol])
-        if price is None:
-            return f"Couldn't get a price for {symbol}. Check the symbol."
-        return f"{symbol}: {format_cents(price)}"
-
-    async def get_multiple_stock_prices(self, symbols) -> str:
-        # The model sometimes sends one symbol, or a comma-separated string
-        if isinstance(symbols, str):
-            symbols = symbols.split(",")
-        if not isinstance(symbols, list) or not symbols:
-            raise ValueError("symbols must be a list of ticker symbols, e.g. [\"AAPL\", \"MSFT\"].")
-        symbols = list(dict.fromkeys(_symbol(s) for s in symbols))
+    async def get_stock_prices(self, symbols: list[str]) -> str:
         prices = await self._prices(symbols)
         return "\n".join(
             f"{symbol}: {format_cents(price)}" if price is not None else f"{symbol}: no price found"
             for symbol, price in zip(symbols, prices)
         )
 
-    async def get_stock_history(self, symbol: str, period: str) -> str:
+    async def get_stock_histories(self, symbols: list[str], period: str) -> str:
         if period not in _PERIODS:
             raise ValueError(f"period must be one of {', '.join(_PERIODS)}.")
-        return await asyncio.to_thread(_history_csv, symbol, period)
+        if len(symbols) > MAX_HISTORY_SYMBOLS:
+            raise ValueError(
+                f"at most {MAX_HISTORY_SYMBOLS} stocks per call; split them over several calls."
+            )
+        # Every stock at once, each fetch in its own thread
+        results = await asyncio.gather(*(
+            asyncio.to_thread(_history, symbol, period) for symbol in symbols
+        ))
+        histories = [r for r in results if isinstance(r, _History)]
+        # Failures are plain messages, reported to the model alongside the rest
+        parts = [_history_text(r) if isinstance(r, _History) else r for r in results]
+        for history in histories:
+            self.reports.extend(_history_table(history, period))
+        if histories:
+            parts.append(
+                "A table of every row is posted to the user automatically right after your "
+                "reply. Don't repeat it: no tables or lists of the numbers. Reply with a sentence "
+                "or two on what stands out."
+            )
+        return "\n".join(parts)
 
     async def compare_stocks(self, symbol1: str, symbol2: str) -> str:
         price1, price2 = await self._prices([symbol1, symbol2])

@@ -11,6 +11,8 @@ dependencies = [
     "discord.py",
     "python-dotenv",
     "ollama",
+    # For an OpenAI-compatible server, e.g. llama.cpp's llama-server
+    "openai",
     "yfinance",
     "pandas",
     "nflreadpy",
