@@ -96,7 +96,7 @@ LLM_BASE_URL: str | None = os.environ.get("LLM_BASE_URL") or (
 LLM_API_KEY: str | None = os.environ.get("LLM_API_KEY") or None
 # llama-server runs the one model it was started with and ignores this name
 CHAT_MODEL = "gpt-oss:20b"
-THINK = "low"
+THINK = False
 TEMPERATURE = 1.0
 LLM_OPTIONS: dict = {}
 MAX_TOOL_CALLS: int = 8
