@@ -114,9 +114,21 @@ def _symbols(value) -> list[str]:
 
 
 @dataclass
+class _Row:
+    """One row of a stock's history: a day, week, month or quarter."""
+    date: str
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: int
+
+
+@dataclass
 class _History:
-    """One stock's price over a period, boiled down to what's worth saying."""
+    """One stock's price over a period: every row, and what's worth saying about them."""
     symbol: str
+    rows: list[_Row]
     first_date: str
     last_date: str
     start: float        # the first row's open: the price when the period began
@@ -150,6 +162,10 @@ def _history(symbol: str, period: str) -> _History | str:
     high_at, low_at = data["High"].to_numpy().argmax(), data["Low"].to_numpy().argmin()
     return _History(
         symbol=symbol,
+        rows=[
+            _Row(date, float(r.Open), float(r.High), float(r.Low), float(r.Close), int(r.Volume))
+            for date, r in zip(dates, data.itertuples())
+        ],
         first_date=dates[0],
         last_date=dates[-1],
         start=float(data["Open"].iloc[0]),
@@ -171,34 +187,61 @@ def _history_text(h: _History) -> str:
     )
 
 
-def _history_table(histories: list[_History], period: str) -> str:
+# Rows per code block in a history table. Each row is about 70 characters,
+# so a block stays well inside Discord's 2,000-character message limit, and
+# a month of daily rows (about 21 trading days) fits in one message.
+_HISTORY_ROWS_PER_BLOCK = 25
+
+
+def _volume(shares: int) -> str:
+    """52_300_000 -> "52.3M": full share counts would make the table too wide."""
+    for size, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if shares >= size:
+            return f"{shares / size:.1f}{suffix}"
+    return str(shares)
+
+
+def _history_table(h: _History, period: str) -> list[str]:
     """
-    The summaries as one Discord message, ready to post as is: a code block,
-    which Discord shows in a monospace font so the columns line up.
+    One stock's history as Discord messages, ready to post as they are: a
+    row per date in code blocks, which Discord shows in a monospace font so
+    the columns line up. A long history is split over several messages,
+    each a complete block. Change % is each row's close against the row
+    before's (the first row's against its own open).
     """
-    columns = ["Ticker", "Start", "End", "Change", "Change %", "High", "Low"]
-    cells = [columns] + [
-        [
-            h.symbol,
-            f"{h.start:,.2f}",
-            f"{h.end:,.2f}",
-            f"{h.change:+,.2f}",
-            f"{h.change_pct:+.1f}%",
-            f"{h.high:,.2f}",
-            f"{h.low:,.2f}",
-        ]
-        for h in histories
-    ]
+    columns = ["Date", "Open", "High", "Low", "Close", "Change", "Volume"]
+    cells = [columns]
+    previous = h.rows[0].open
+    for row in h.rows:
+        change = (row.close - previous) / previous * 100 if previous else 0.0
+        cells.append([
+            row.date,
+            f"{row.open:,.2f}",
+            f"{row.high:,.2f}",
+            f"{row.low:,.2f}",
+            f"{row.close:,.2f}",
+            f"{change:+.1f}%",
+            _volume(row.volume),
+        ])
+        previous = row.close
     widths = [max(len(row[i]) for row in cells) for i in range(len(columns))]
     lines = [
         "  ".join(cell.ljust(widths[i]) if i == 0 else cell.rjust(widths[i]) for i, cell in enumerate(row))
         for row in cells
     ]
-    # Every stock's dates are the same unless one has a shorter history (e.g. a recent listing)
-    spans = {(h.first_date, h.last_date) for h in histories}
-    span = f", {histories[0].first_date} to {histories[0].last_date}" if len(spans) == 1 else ""
+    header, body = lines[0], lines[1:]
+
     interval = _INTERVAL_NAMES[_PERIOD_INTERVALS[period]]
-    return f"**Price history: {period}** ({interval}{span})\n```\n" + "\n".join(lines) + "\n```"
+    title = (
+        f"**{h.symbol}: {period}** ({interval}) {format_dollars(h.start)} to {format_dollars(h.end)}, "
+        f"{format_dollars(h.change, signed=True)} ({h.change_pct:+.1f}%)"
+    )
+    messages = []
+    for start in range(0, len(body), _HISTORY_ROWS_PER_BLOCK):
+        chunk = body[start:start + _HISTORY_ROWS_PER_BLOCK]
+        heading = title if start == 0 else f"**{h.symbol}: {period}** (continued)"
+        messages.append(f"{heading}\n```\n{header}\n" + "\n".join(chunk) + "\n```")
+    return messages
 
 
 class StockTools:
@@ -208,7 +251,8 @@ class StockTools:
     """
 
     def __init__(self) -> None:
-        # Finished, Discord-ready tables to post after the model's reply, as is.
+        # Finished, Discord-ready messages (history tables) to post after the
+        # model's reply, as is, in order.
         # The model only comments on them, so their layout never depends on it.
         self.reports: list[str] = []
 
@@ -239,7 +283,7 @@ class StockTools:
                 "name": "get_stock_histories",
                 "description": (
                     "Get how one or more stocks did over a period: start and end price, "
-                    "change, and the high and low with their dates. A table of it is posted "
+                    "change, and the high and low with their dates. A table of every row is posted "
                     f"for them after your reply. At most {MAX_HISTORY_SYMBOLS} stocks per call."
                 ),
                 "parameters": {
@@ -320,10 +364,11 @@ class StockTools:
         histories = [r for r in results if isinstance(r, _History)]
         # Failures are plain messages, reported to the model alongside the rest
         parts = [_history_text(r) if isinstance(r, _History) else r for r in results]
+        for history in histories:
+            self.reports.extend(_history_table(history, period))
         if histories:
-            self.reports.append(_history_table(histories, period))
             parts.append(
-                "A table of these numbers is posted to the user automatically right after your "
+                "A table of every row is posted to the user automatically right after your "
                 "reply. Don't repeat it: no tables or lists of the numbers. Reply with a sentence "
                 "or two on what stands out."
             )

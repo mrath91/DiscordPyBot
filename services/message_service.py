@@ -252,7 +252,9 @@ class MessageService:
 
         names: set[str] = {m.author_name for m in history if not m.from_bot}
         # Each report with the placeholder saved in its place (see handle)
-        reports = [("[Posted a price history table]", [table]) for table in stock_tools.reports]
+        reports = []
+        if stock_tools.reports:
+            reports.append(("[Posted price history tables]", stock_tools.reports))
         if account_tools.reports:
             reports.append(("[Posted the account report]", account_tools.reports))
         return strip_speaker_prefix(reply, names), reports, account_tools.mem_exclude
