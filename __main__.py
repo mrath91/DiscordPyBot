@@ -23,6 +23,8 @@ from tools.memory_tools import TOOL_NAMES as MEMORY_TOOL_NAMES
 from tools.nfl_tools import NFLTools
 from tools.stock_tools import StockTools
 from tools.time_tools import TimeTools
+from utils.prompts import load_prompt
+from utils.skills import load_skills
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +35,8 @@ async def run() -> None:
     # Added to each reply, bound to the person answered
     log.info("Memory tools (per reply): %s", ", ".join(MEMORY_TOOL_NAMES))
     log.info("Account tools (per reply): %s", ", ".join(ACCOUNT_TOOL_NAMES))
+    skills = load_skills(config.SKILL_DIR)
+    log.info("Skills: %s", ", ".join(skill.name for skill in skills) or "none")
 
     engine = create_db_engine(config.DATABASE_PATH)
     try:
@@ -60,8 +64,9 @@ async def run() -> None:
         memory = MemoryService(
             store,
             memory_llm,
-            memory_prompt=(config.PROMPT_DIR / "memory_consolidation.md").read_text(encoding="utf-8"),
-            extraction_prompt=(config.PROMPT_DIR / "memory_extraction.md").read_text(encoding="utf-8"),
+            memory_prompt=load_prompt(config.PROMPT_DIR, "memory_consolidation.md"),
+            extraction_prompt=load_prompt(config.PROMPT_DIR, "memory_extraction.md"),
+            fact_style=load_prompt(config.PROMPT_DIR, "shared/fact_style.md"),
             rewrite_after=config.MEMORY_REWRITE_AFTER,
             memory_max_chars=config.MEMORY_MAX_CHARS,
             extract_after=config.MEMORY_EXTRACT_AFTER,
@@ -79,9 +84,10 @@ async def run() -> None:
             chat_llm,
             memory,
             accounts,
-            chat_prompt=(config.PROMPT_DIR / "general_chat.md").read_text(encoding="utf-8"),
+            chat_prompt=load_prompt(config.PROMPT_DIR, "general_chat.md"),
             max_history=config.MAX_MESSAGE_HISTORY,
             timezone=config.REPORT_TIMEZONE,
+            skills=skills,
         )
         bot = Bot(
             handler=service.handle,

@@ -22,6 +22,7 @@ from services.account_service import AccountService
 from services.llm_service import LLMService
 from services.memory_service import MemoryService
 from tools.combined_tools import CombinedTools
+from utils.skills import Skill
 from utils.transcript import format_transcript
 
 log = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ class MessageService:
         chat_prompt: str,
         max_history: int = 50,
         timezone: tzinfo | None = None,
+        skills: list[Skill] | None = None,
     ) -> None:
         self.store = store
         self.chat_llm = chat_llm
@@ -69,6 +71,8 @@ class MessageService:
         self.max_history = max_history      # how many recent messages the model sees
         # The timezone the model is told the date and time in (None: the machine's own)
         self.timezone = timezone
+        # Extra instructions added only to replies that need them (skills/)
+        self.skills = skills or []
         # One lock per channel, so messages in a channel are handled one at a
         # time, in order, while different channels don't wait on each other.
         self._locks: dict[int, asyncio.Lock] = {}
@@ -187,18 +191,6 @@ class MessageService:
         and the history as one transcript (the format the prompt describes),
         which keeps it clear who said what in a busy channel.
         """
-        instructions = self.chat_prompt.format(
-            # e.g. "Monday, December 14, 2026, 17:05 PST". astimezone(None) is the machine's own zone.
-            current_date=datetime.now().astimezone(self.timezone).strftime("%A, %B %d, %Y, %H:%M %Z"),
-            # The account rules, so the prompt always matches what the tools enforce
-            **self.accounts.prompt_values(),
-        )
-
-        # Private memory comes from DMs, so it's only used in DMs
-        remembered = self.memory.remembered(user, public=not channel.is_dm)
-        if remembered.strip():
-            instructions += f"\n\n# What you remember about {user.display_name}\n{remembered}"
-
         # Ends at msg: messages saved while this one waited for the lock came
         # later, and are answered in their own turn. msg is always included,
         # so there's always a latest.
@@ -208,6 +200,26 @@ class MessageService:
         # The newest message is shown on its own and named as the one to
         # answer; otherwise the model may answer an earlier message again.
         *earlier, latest = history
+
+        values = {
+            # e.g. "Monday, December 14, 2026, 17:05 PST". astimezone(None) is the machine's own zone.
+            "current_date": datetime.now().astimezone(self.timezone).strftime("%A, %B %d, %Y, %H:%M %Z"),
+            # The account rules, so the prompt always matches what the tools enforce
+            **self.accounts.prompt_values(),
+        }
+        instructions = self.chat_prompt.format(**values)
+
+        skills = self._skills_for(latest, earlier)
+        if skills:
+            log.info("Skills for this reply: %s", ", ".join(skill.name for skill in skills))
+        for skill in skills:
+            instructions += "\n\n" + skill.instructions.format(**values)
+
+        # Private memory comes from DMs, so it's only used in DMs
+        remembered = self.memory.remembered(user, public=not channel.is_dm)
+        if remembered.strip():
+            instructions += f"\n\n# What you remember about {user.display_name}\n{remembered}"
+
         if earlier:
             instructions += f"\n\n# Conversation so far\n{format_transcript(earlier)}"
 
@@ -234,3 +246,15 @@ class MessageService:
 
         names: set[str] = {m.author_name for m in history if not m.from_bot}
         return strip_speaker_prefix(reply, names), account_tools.reports, account_tools.mem_exclude
+
+    def _skills_for(self, latest: Msg, earlier: list[Msg]) -> list[Skill]:
+        """
+        The skills this reply needs: those whose triggers appear in the latest
+        message, or in the bot's last reply in the channel, so a follow-up like
+        "do that again" keeps the skill the last reply used.
+        """
+        text = latest.content
+        last_bot_reply = next((m for m in reversed(earlier) if m.from_bot), None)
+        if last_bot_reply is not None:
+            text += "\n" + last_bot_reply.content
+        return [skill for skill in self.skills if skill.matches(text)]

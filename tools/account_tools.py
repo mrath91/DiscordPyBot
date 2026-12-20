@@ -103,7 +103,7 @@ def _trade_tool(name: str, description: str) -> dict:
                     },
                     "share_quantity": {
                         "type": "number",
-                        "description": "How many shares, e.g. 5.",
+                        "description": "How many shares, e.g. 5. Fractional shares are allowed, e.g. 0.5.",
                     },
                 },
                 "required": ["symbol", "share_quantity"],
@@ -210,7 +210,11 @@ class AccountTools:
             "type": "function",
             "function": {
                 "name": "open_account",
-                "description": "Open a new account for the user if they don't already have one.",
+                "description": (
+                    "Open a play-money trading account for the person you're replying to, "
+                    f"starting with {format_cents(self.starting_cash_cents)} in cash. Only if "
+                    "they ask for one; each person can have one."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -227,12 +231,14 @@ class AccountTools:
             "buy_stock",
             "Buy shares of a stock for the person you're replying to, at the current "
             "market price, with their account's cash. Only for owning shares: if they're "
-            "short that stock, use cover_short instead.",
+            "short that stock, use cover_short instead. If they have short positions, their "
+            f"cash afterwards must still cover {self.short_margin:.0%} of those positions' value.",
         ),
         _trade_tool(
             "sell_stock",
             "Sell shares the person you're replying to owns, at the current market price. "
-            "Only shares they own: to sell shares they don't own, use short_stock.",
+            "Only shares they own: to sell shares they don't own, use short_stock. Always "
+            "allowed, whatever their cash.",
         ),
         _trade_tool(
             "short_stock",
@@ -245,7 +251,8 @@ class AccountTools:
         _trade_tool(
             "cover_short",
             "Buy back shares the person you're replying to has shorted, at the current "
-            "market price, closing some or all of that short position.",
+            "market price, closing some or all of that short position. Always allowed, "
+            "whatever their cash.",
         ),
         {
             "type": "function",
@@ -254,7 +261,8 @@ class AccountTools:
                 "description": (
                     "Look up the account of the person you're replying to: their cash, "
                     "the stocks they own and have shorted with current prices and gains "
-                    "or losses, and the account's total value."
+                    "or losses, and the account's total value. Only when they want their own "
+                    "account's numbers, not whenever accounts are mentioned."
                 ),
                 "parameters": {"type": "object", "properties": {}, "required": []},
             },

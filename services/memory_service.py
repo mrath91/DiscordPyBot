@@ -74,6 +74,7 @@ class MemoryService:
         memory_llm: LLMService,
         memory_prompt: str,
         extraction_prompt: str,
+        fact_style: str = "",
         rewrite_after: int = 5,
         memory_max_chars: int = 2000,
         extract_after: int = 10,
@@ -91,6 +92,8 @@ class MemoryService:
         self.memory_prompt = memory_prompt
         # Instructions for picking facts out of a conversation (prompts/memory_extraction.md)
         self.extraction_prompt = extraction_prompt
+        # How a fact is worded (prompts/shared/fact_style.md), for the remember tool
+        self.fact_style = fact_style
         self.rewrite_after = rewrite_after          # rewrite a memory once this many facts were added
         self.memory_max_chars = memory_max_chars    # how long a rewritten summary may be
         # Read a channel for facts once it has this many unread messages from people...
@@ -125,7 +128,10 @@ class MemoryService:
 
     def tools_for(self, user_id: int, public: bool) -> MemoryTools:
         """The remember tool for one reply, bound to this person and this kind of memory."""
-        return MemoryTools(self.store, user_id, public=public, max_fact_length=self.max_fact_length)
+        return MemoryTools(
+            self.store, user_id, public=public,
+            max_fact_length=self.max_fact_length, fact_style=self.fact_style,
+        )
 
     def after_reply(self, channel: Channel, user: User) -> None:
         """

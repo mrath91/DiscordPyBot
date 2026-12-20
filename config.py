@@ -103,5 +103,7 @@ MAX_TOOL_CALLS: int = 8
 
 # The models' instructions, one markdown file each
 PROMPT_DIR: Path = PROJECT_DIR / "prompts"
+# Extra instructions the chat model only gets when a message needs them
+SKILL_DIR: Path = PROJECT_DIR / "skills"
 
 DATABASE_PATH: Path = DATA_DIR / "bot.db"
