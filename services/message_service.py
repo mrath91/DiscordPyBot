@@ -22,6 +22,7 @@ from services.account_service import AccountService
 from services.llm_service import LLMService
 from services.memory_service import MemoryService
 from tools.combined_tools import CombinedTools
+from tools.stock_tools import StockTools
 from utils.skills import Skill
 from utils.transcript import format_transcript
 
@@ -164,22 +165,25 @@ class MessageService:
                 # Reports the tools built (e.g. the account summary) go out as is,
                 # after the reply, so their layout never depends on the model.
                 # One failing doesn't stop the rest.
-                posted_report = False
-                for report in reports:
+                posted: list[str] = []
+                for placeholder, chunks in reports:
                     try:
-                        await send(report)
-                        posted_report = True
+                        for chunk in chunks:
+                            await send(chunk)
+                        posted.append(placeholder)
                     except Exception:
                         log.exception("Error sending a report")
-            # Only a placeholder for the report is saved: its numbers go out of
+            # Only a placeholder for each report is saved: its numbers go out of
             # date, and the model must look them up again rather than reuse them
-            saved = reply + ("\n[Posted the account report]" if posted_report else "")
+            saved = "\n".join([reply, *posted])
             self._save_reply(sent, saved, channel, user, mem_exclude)
 
         # After the lock, so the next message in this channel doesn't wait
         self.memory.after_reply(channel, user)
 
-    async def generate_reply(self, channel: Channel, user: User, msg: Msg) -> tuple[str, list[str], bool]:
+    async def generate_reply(
+        self, channel: Channel, user: User, msg: Msg,
+    ) -> tuple[str, list[tuple[str, list[str]]], bool]:
         """
         The bot's reply to the latest message in the channel, from the chat
         model, given the recent history and what it remembers about the user.
@@ -234,7 +238,9 @@ class MessageService:
         # can never choose whose memory it writes or whose account it trades in.
         memory_tools = self.memory.tools_for(user.user_id, public=not channel.is_dm)
         account_tools = self.accounts.tools_for(user.user_id)
-        tools = CombinedTools(self.chat_llm.tools, memory_tools, account_tools)
+        # Per reply too: the history tool leaves its table behind for this reply to post
+        stock_tools = StockTools()
+        tools = CombinedTools(self.chat_llm.tools, stock_tools, memory_tools, account_tools)
 
         reply = await self.chat_llm.chat(
             [
@@ -245,7 +251,11 @@ class MessageService:
         )
 
         names: set[str] = {m.author_name for m in history if not m.from_bot}
-        return strip_speaker_prefix(reply, names), account_tools.reports, account_tools.mem_exclude
+        # Each report with the placeholder saved in its place (see handle)
+        reports = [("[Posted a price history table]", [table]) for table in stock_tools.reports]
+        if account_tools.reports:
+            reports.append(("[Posted the account report]", account_tools.reports))
+        return strip_speaker_prefix(reply, names), reports, account_tools.mem_exclude
 
     def _skills_for(self, latest: Msg, earlier: list[Msg]) -> list[Skill]:
         """

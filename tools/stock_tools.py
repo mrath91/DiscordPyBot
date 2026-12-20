@@ -1,7 +1,8 @@
 """
 The tools the chat model calls for public stock data: current prices, price
-history and comparisons. No user is involved, so one instance serves every
-reply (see __main__.py).
+history and comparisons. No user is involved, but a fresh instance is made
+for every reply (see MessageService), because the history tool leaves a
+finished table behind for that reply to post.
 
 get_share_price_cents is also what the trading-account tools price trades
 with, so both always see the same price for a symbol.
@@ -13,7 +14,9 @@ import time
 
 import yfinance as yf
 
-from utils.money import format_cents
+from dataclasses import dataclass
+
+from utils.money import format_cents, format_dollars
 
 # The tools StockTools offers, for startup to list
 TOOL_NAMES = ("get_stock_prices", "get_stock_histories", "compare_stocks")
@@ -110,32 +113,104 @@ def _symbols(value) -> list[str]:
     return list(dict.fromkeys(_symbol(s) for s in value))
 
 
-def _history_csv(symbol: str, period: str) -> str:
+@dataclass
+class _History:
+    """One stock's price over a period, boiled down to what's worth saying."""
+    symbol: str
+    first_date: str
+    last_date: str
+    start: float        # the first row's open: the price when the period began
+    end: float          # the last row's close: the latest price in it
+    high: float
+    high_date: str
+    low: float
+    low_date: str
+
+    @property
+    def change(self) -> float:
+        return self.end - self.start
+
+    @property
+    def change_pct(self) -> float:
+        return self.change / self.start * 100 if self.start else 0.0
+
+
+def _history(symbol: str, period: str) -> _History | str:
     """
-    symbol's price history over period, as CSV headed by the symbol, so
-    several can be told apart in one result. Blocks while it fetches.
+    symbol's price history over period, summarized, or a message saying
+    why there isn't one. Blocks while it fetches.
     """
-    interval = _PERIOD_INTERVALS[period]
     try:
-        data = yf.Ticker(symbol).history(period=period, interval=interval)
+        data = yf.Ticker(symbol).history(period=period, interval=_PERIOD_INTERVALS[period])
     except Exception as e:
         return f"{symbol}: couldn't get its history ({e})."
     if data.empty:
         return f"{symbol}: no history found over {period}."
-    # Only the columns worth reading: Dividends and Stock Splits are almost
-    # always 0. Two decimals are plenty for prices.
-    data = data[["Open", "High", "Low", "Close", "Volume"]].round(2)
-    # Dates only: the index's times and timezone are the same on every row
-    data.index = data.index.strftime("%Y-%m-%d")
-    data.index.name = "Date"
-    return f"{symbol} ({_INTERVAL_NAMES[interval]}, {period}):\n{data.to_csv()}"
+    dates = data.index.strftime("%Y-%m-%d")
+    high_at, low_at = data["High"].to_numpy().argmax(), data["Low"].to_numpy().argmin()
+    return _History(
+        symbol=symbol,
+        first_date=dates[0],
+        last_date=dates[-1],
+        start=float(data["Open"].iloc[0]),
+        end=float(data["Close"].iloc[-1]),
+        high=float(data["High"].iloc[high_at]),
+        high_date=dates[high_at],
+        low=float(data["Low"].iloc[low_at]),
+        low_date=dates[low_at],
+    )
+
+
+def _history_text(h: _History) -> str:
+    """One stock's summary as a line the model can read and quote."""
+    return (
+        f"{h.symbol}: {h.first_date} to {h.last_date}, started at {format_dollars(h.start)}, "
+        f"ended at {format_dollars(h.end)}, change {format_dollars(h.change, signed=True)} "
+        f"({h.change_pct:+.1f}%); high {format_dollars(h.high)} on {h.high_date}, "
+        f"low {format_dollars(h.low)} on {h.low_date}."
+    )
+
+
+def _history_table(histories: list[_History], period: str) -> str:
+    """
+    The summaries as one Discord message, ready to post as is: a code block,
+    which Discord shows in a monospace font so the columns line up.
+    """
+    columns = ["Ticker", "Start", "End", "Change", "Change %", "High", "Low"]
+    cells = [columns] + [
+        [
+            h.symbol,
+            f"{h.start:,.2f}",
+            f"{h.end:,.2f}",
+            f"{h.change:+,.2f}",
+            f"{h.change_pct:+.1f}%",
+            f"{h.high:,.2f}",
+            f"{h.low:,.2f}",
+        ]
+        for h in histories
+    ]
+    widths = [max(len(row[i]) for row in cells) for i in range(len(columns))]
+    lines = [
+        "  ".join(cell.ljust(widths[i]) if i == 0 else cell.rjust(widths[i]) for i, cell in enumerate(row))
+        for row in cells
+    ]
+    # Every stock's dates are the same unless one has a shorter history (e.g. a recent listing)
+    spans = {(h.first_date, h.last_date) for h in histories}
+    span = f", {histories[0].first_date} to {histories[0].last_date}" if len(spans) == 1 else ""
+    interval = _INTERVAL_NAMES[_PERIOD_INTERVALS[period]]
+    return f"**Price history: {period}** ({interval}{span})\n```\n" + "\n".join(lines) + "\n```"
 
 
 class StockTools:
     """
-    Public stock-data tools. Fits LLMService's Tools protocol
+    Public stock-data tools for one reply. Fits LLMService's Tools protocol
     (ollama_tools + call), like every toolset in tools/.
     """
+
+    def __init__(self) -> None:
+        # Finished, Discord-ready tables to post after the model's reply, as is.
+        # The model only comments on them, so their layout never depends on it.
+        self.reports: list[str] = []
 
     def ollama_tools(self) -> list[dict]:
         """This toolset's tools, in the format Ollama's chat(tools=...) expects."""
@@ -163,9 +238,9 @@ class StockTools:
             "function": {
                 "name": "get_stock_histories",
                 "description": (
-                    "Get one or more stocks' price history (open, high, low, close, volume) over "
-                    "a period, as CSV: daily rows up to 6mo, weekly up to 2y, monthly or "
-                    f"quarterly beyond. At most {MAX_HISTORY_SYMBOLS} stocks per call."
+                    "Get how one or more stocks did over a period: start and end price, "
+                    "change, and the high and low with their dates. A table of it is posted "
+                    f"for them after your reply. At most {MAX_HISTORY_SYMBOLS} stocks per call."
                 ),
                 "parameters": {
                     "type": "object",
@@ -240,10 +315,19 @@ class StockTools:
             )
         # Every stock at once, each fetch in its own thread
         results = await asyncio.gather(*(
-            asyncio.to_thread(_history_csv, symbol, period) for symbol in symbols
+            asyncio.to_thread(_history, symbol, period) for symbol in symbols
         ))
-        # A blank line between stocks, so each CSV ends clearly
-        return "\n\n".join(result.strip() for result in results)
+        histories = [r for r in results if isinstance(r, _History)]
+        # Failures are plain messages, reported to the model alongside the rest
+        parts = [_history_text(r) if isinstance(r, _History) else r for r in results]
+        if histories:
+            self.reports.append(_history_table(histories, period))
+            parts.append(
+                "A table of these numbers is posted to the user automatically right after your "
+                "reply. Don't repeat it: no tables or lists of the numbers. Reply with a sentence "
+                "or two on what stands out."
+            )
+        return "\n".join(parts)
 
     async def compare_stocks(self, symbol1: str, symbol2: str) -> str:
         price1, price2 = await self._prices([symbol1, symbol2])
