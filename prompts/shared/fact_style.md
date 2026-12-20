@@ -1,0 +1,2 @@
+- About them, not to them: "Works night shifts as a nurse in Denver", not "I'm a nurse", "You're a nurse" or "Told me they're a nurse".
+- Use their name or "they" unless their pronouns are known.

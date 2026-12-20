@@ -1,0 +1,5 @@
+- Never anything about their play-money trading account: trades, stock prices, positions, cash, balances, or gains and losses, even when it's stated clearly. The account keeps its own records. A general interest in investing can be a fact ("Into stock trading"); what they bought, sold, own or have shorted, and any amounts, never are.
+- Lasting facts: who they are, their work, interests, preferences, projects and plans, the people and pets in their life, and anything they asked to be remembered.
+- The specific details: names, numbers, places and dates. "Has a cat named Miso, a three-year-old tabby", not "Has a cat".
+- Not small talk, passing moods, or one-off details that won't matter in a future conversation.
+- Other people only as they relate to this person: "Sister Jess lives in Austin" is fine; Jess's job is not.

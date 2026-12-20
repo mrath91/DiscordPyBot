@@ -84,11 +84,16 @@ class MemoryTools:
     (ollama_tools + call), like every toolset in tools/.
     """
 
-    def __init__(self, store: Store, user_id: int, public: bool, max_fact_length: int) -> None:
+    def __init__(
+        self, store: Store, user_id: int, public: bool, max_fact_length: int, fact_style: str = "",
+    ) -> None:
         self.store = store
         self.user_id = user_id      # whose memory: the person being answered
         self.public = public        # False in DMs: private memory, only used in DMs
         self.max_fact_length = max_fact_length  # longest fact it saves, in characters
+        # How to word a fact (prompts/shared/fact_style.md). It's in the tool's
+        # description because that's what the model reads as it writes one.
+        self.fact_style = fact_style
 
     def ollama_tools(self) -> list[dict]:
         """This toolset's tools, in the format Ollama's chat(tools=...) expects."""
@@ -101,14 +106,19 @@ class MemoryTools:
                     "Save something new and lasting about the person you're replying "
                     "to: their job, a preference, someone in their life, a plan, or a "
                     "change to something you remember (e.g. 'Moved from Denver to "
-                    "Austin'). Not small talk, and not what you already remember."
-                ),
+                    "Austin'). Not small talk, and not what you already remember. "
+                    "One fact per call, specific and self-contained, keeping the names "
+                    f"and details that make it useful later. How to word it:\n{self.fact_style}"
+                ).strip(),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "fact": {
                             "type": "string",
-                            "description": "One short, specific line, e.g. 'Works night shifts as a nurse'.",
+                            "description": (
+                                f"One specific fact, under {self.max_fact_length} characters, "
+                                "e.g. 'Works night shifts as a nurse'."
+                            ),
                         },
                     },
                     "required": ["fact"],
