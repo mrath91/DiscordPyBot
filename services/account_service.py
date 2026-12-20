@@ -67,6 +67,9 @@ class AccountService:
         from the database (saved with each message), so it doesn't depend on
         what Discord happens to have cached.
         """
+        if self._is_weekend():
+            log.info("Weekend: no scheduled reports to generate")
+            return []
         user_ids = self.store.account_user_ids()
         # All accounts at once: each summary fetches its prices in threads,
         # so running them together is much faster than one after another
@@ -99,7 +102,7 @@ class AccountService:
         no new close (yfinance would return Friday's again). Market holidays
         aren't detected: on one, the previous trading day's close is saved again.
         """
-        if datetime.now(self.market_timezone).weekday() >= 5:    # Saturday or Sunday
+        if self._is_weekend():
             log.info("Weekend: no closing prices to record")
             return
         timestamp = datetime.now(UTC)
@@ -119,3 +122,6 @@ class AccountService:
                 continue
             self.store.add_price_history(ticker.ticker_id, price, timestamp)
         log.info("Recorded closing prices for %d ticker(s)", sum(p is not None for p in prices))
+
+    def _is_weekend(self) -> bool:
+        return datetime.now(self.market_timezone).weekday() >= 5
