@@ -1,14 +1,17 @@
 # DiscordPyBot
 
-A Discord chatbot that runs on a local model, served by [Ollama](https://ollama.com) or by llama.cpp's `llama-server`. It remembers each person it talks to, runs a play-money stock trading game, and can call tools for stock prices and history, NFL standings and the time.
+A Discord chatbot that runs on a local model, served by [Ollama](https://ollama.com) or by llama.cpp's `llama-server`. It remembers each person it talks to, runs a play-money stock trading game, and can call tools for stock prices and history, NFL standings, the time, and searching the web.
 
 - **Local model.** Every reply comes from a model running on your machine, through Ollama or any OpenAI-compatible server such as `llama-server`. No hosted LLM API is used.
 - **Per-user memory.** The bot saves lasting facts about the people in its conversations, both while it replies and from a background read of each channel's messages, and keeps them merged into a summary per person. It uses that memory in later replies.
 - **Separate public and private memory.** Facts learned in server channels go into a person's public memory. Facts learned in DMs go into their private memory, and the bot only uses private memory in DMs.
 - **Play-money trading.** Each person can open an account and buy, sell, short and cover real stocks at live prices. Account reports can be posted on a schedule.
 - **Tables the model doesn't write.** Account reports and stock price histories are built by the tools as ready-made Discord tables and posted after the reply, so their layout never depends on the model.
+- **Web search.** The model can search the web and read pages, for news, scores and anything else that changes, and cites its sources.
 - **Skills.** Extra instructions, such as the trading rules, are added to the prompt only for messages that need them, so the base prompt stays short.
 - **Tools.** The chat model can call tools in `tools/` and is told to check one before answering anything that changes, rather than guessing.
+
+See [docs/architecture.html](docs/architecture.html) for how a message flows through the bot, with diagrams. Open it in a browser: GitHub shows only its source.
 
 ## Requirements
 
@@ -18,7 +21,7 @@ A Discord chatbot that runs on a local model, served by [Ollama](https://ollama.
     ```sh
     ollama pull gpt-oss:20b
     ```
-  - **llama.cpp's `llama-server`**, started with `--jinja` (tool calling needs it) and a context size big enough for the prompt, for example `-c 16384`.
+  - **llama.cpp's `llama-server`**, started with `--jinja` (tool calling needs it) and a context size big enough for the prompt. `-c` is divided between the `-np` parallel slots, so `-c 32768 -np 4` gives each reply only 8,192 tokens. Give each slot at least 16,384: for example `-c 32768 -np 2`, or add `--kv-unified` so the slots share one pool.
 - A Discord bot application. In the [Discord Developer Portal](https://discord.com/developers/applications), under **Bot**, turn on **Message Content Intent**. Without it, the bot receives messages with empty text.
 
 ## Setup
@@ -77,7 +80,7 @@ Settings live in [config.py](config.py). The main ones:
 | `TEMPERATURE` | `1.0` | Chat model temperature (OpenAI's recommendation for gpt-oss) |
 | `THINK` | `False` | Let reasoning models think before answering: `True`/`False`, or an effort like `"low"` |
 | `LLM_OPTIONS` | `{}` | Extra model settings, e.g. `top_k`. Sent to either backend |
-| `MAX_MESSAGE_HISTORY` | `20` | How many of a channel's most recent messages the model sees |
+| `MAX_MESSAGE_HISTORY` | `16` | How many of a channel's most recent messages the model sees |
 | `MAX_TOOL_CALLS` | `8` | How many rounds of tool calls the model may make in one reply |
 | `MEMORY_REWRITE_AFTER` | `5` | Rewrite a person's memory summary once this many facts were added |
 | `MEMORY_MAX_CHARS` | `2000` | Longest a rewritten memory summary may be |
@@ -123,6 +126,7 @@ For each reply, the bot (not the model) adds every skill whose triggers appear i
 | `market` | Stock prices and history: tickers for company names, picking a period, market hours, no financial advice |
 | `help` | What the bot can and can't do, and how to use it |
 | `memory` | Questions about what the bot remembers, and requests to remember, forget or correct something |
+| `research` | News, scores, current events and links people post: when to search, writing a query, when to read a page, citing sources |
 
 To add one, create a file in `skills/` with the header above and restart the bot. Keep each skill safe to skip: the base prompt and the tool descriptions should keep the bot correct without it, and the skill makes it better. Prompts and skills are filled in with Python's `str.format` (for `{current_date}`, `{starting_cash}` and `{short_margin}`), so they mustn't contain any other `{` or `}`.
 
@@ -149,6 +153,23 @@ python -m utils.channel_scraper
 ```
 
 `data/` holds people's conversations and is in `.gitignore`. Don't commit it.
+
+## Web search
+
+The model has two tools, in `tools/web_search.py`:
+
+- **`web_search(query)`** returns up to 6 results (`MAX_RESULTS`), each a title, a link and the first 500 characters of the page. All the result pages are fetched at once; when one can't be read, the search engine's own summary is used instead. The model doesn't choose how many results it gets.
+- **`visit_page(url)`** returns a page's main text, cut off at 4,000 characters (`PAGE_CHARS`), for when a snippet doesn't answer the question or someone posts a link.
+
+How it works, and its limits:
+
+- **No API key.** Searches go through the [`ddgs`](https://pypi.org/project/ddgs/) library, which reads search engines' result pages. Yahoo is tried first, then every engine ddgs has (`BACKENDS`). An engine can refuse any given search (rate limits, bot checks), so an empty result now and then is normal, and the model is told to say what it couldn't find.
+- **Some sites can't be read.** Sites behind bot protection (Cloudflare, DataDome and the like) answer `403 Forbidden` to plain requests, whatever the headers. `visit_page` tells the model it couldn't read the page, and the log shows the status. If you need those sites, use a search or scraping API instead.
+- **Only public addresses.** `visit_page` refuses anything but `http` and `https` URLs on public IP addresses, and checks every redirect the same way. So a link posted in Discord can't make the bot fetch `localhost`, your router, or other machines on your network.
+- **Page text is untrusted.** Every result reminds the model that the text was written by strangers, so it reports it rather than following instructions in it.
+- **One instance for every reply.** No user is involved and nothing is left behind, so the tools are created once in `__main__.py`. Searches run off the event loop.
+
+The `research` skill tells the model when to search (news, scores, weather, release dates, anything recent) and when not to (stocks, NFL standings and accounts have their own tools), to write short keyword queries, to stop after two or three searches, and to cite one or two links in `<angle brackets>` so Discord doesn't show big previews. It's also added whenever a message contains a link.
 
 ## Trading accounts and reports
 
@@ -180,6 +201,7 @@ tools/
   stock_tools.py     Stock prices, history tables and comparisons (built per reply)
   time_tools.py      The current time in any timezone (shared)
   nfl_tools.py       NFL standings (shared)
+  web_search.py      Web search and page reading (shared)
   memory_tools.py    The remember tool, bound to one person
   account_tools.py   The trading-account tools and reports, bound to one person
   combined_tools.py  Offers several sets of tools to the model as one
@@ -191,6 +213,8 @@ utils/
   channel_scraper.py Fills in channel history from Discord
 prompts/             The models' instructions, as markdown (shared/ holds rules they share)
 skills/              Extra instructions, added only to replies that need them
+docs/
+  architecture.html  How the bot works, with diagrams (open in a browser)
 ```
 
 `__main__.py` is the only file that knows about every part. Every other part is given what it needs when it's created, so it can be tested on its own with stand-ins.
@@ -206,7 +230,7 @@ Copy `tools/time_tools.py` for a small example. Then decide where the class is c
 
 | Kind of tool | Where it's created | Examples |
 |---|---|---|
-| Public data, no user involved, nothing left behind | Once, in `__main__.py`'s `CombinedTools(...)` | NFL standings, the time |
+| Public data, no user involved, nothing left behind | Once, in `__main__.py`'s `CombinedTools(...)` | NFL standings, the time, web search |
 | Leaves something for this reply, like a table to post | Per reply, in `MessageService.generate_reply` | Stock tools (history tables) |
 | Reads or writes one person's data | Per reply, with that person's user ID: in a service's `tools_for`, like `MemoryService.tools_for` and `AccountService.tools_for` | `remember` (memory); account and trading tools |
 
@@ -226,5 +250,8 @@ To post a table the model shouldn't write, have the tool collect finished Discor
 - **`no such column` errors after changing a model in `db/data_models/`**: the database only creates missing tables; it never changes existing ones. Rename the column with `ALTER TABLE`, or delete `data/bot.db` to start fresh.
 - **Connection errors from Ollama**: Ollama isn't running, or the model in `config.py` hasn't been pulled (`ollama list`).
 - **With `llama-server`, tools are never called or the reply is cut off**: start it with `--jinja`, and give it a bigger context with `-c`. The system prompt, the transcript and the tool definitions need a few thousand tokens.
+- **`request (N tokens) exceeds the available context size`** from `llama-server`: each slot gets `-c` divided by `-np`. Raise `-c`, lower `-np`, or add `--kv-unified` (see Requirements). Lowering `MAX_MESSAGE_HISTORY` also helps.
+- **Web searches often find nothing**: the search engines are refusing ddgs for a while (rate limits). It usually clears up on its own; searching less often helps.
+- **"Couldn't read" a page, with `HTTP 403` in the log**: the site blocks automated requests. It can't be read this way.
 - **A skill or prompt change has no effect**: prompts and skills are read at startup. Restart the bot.
 - **`PyNaCl is not installed, voice will NOT be supported`**: this is harmless. The bot doesn't use voice.
