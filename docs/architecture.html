@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the Discord bot works</title>
+<meta name="claude:search" content="An architecture diagram of a Python Discord chatbot backed by a local model on Ollama or llama.cpp. Shows the path of one message as a sequence diagram, how the prompt, skills and memory are assembled, the tool-calling loop with web search, the tables the tools post themselves, how memory is written and rewritten, two scheduled jobs, the settings, and the SQLite tables. Clean white technical page with green highlights, like a system design doc or data-flow chart.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#07130d);--ink:light-dark(#0b0b10,#e6efe9);--mist:light-dark(#eafaf2,#0d2419);--line:light-dark(#c9d6cf,#2a4236);--soft:light-dark(#f4f6f5,#10201a);--acc:#00a862;--mute:light-dark(#4a5550,#9fb3a8)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:500;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,5vw,50px)} h2{font-size:clamp(24px,3vw,32px);margin-bottom:8px} h3{font-size:22px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{padding:40px 0 20px}
+header p{max-width:68ch;margin:14px 0 0;font-size:17px}
+.band{background:var(--mist);padding:24px 0 28px;border-block:1px solid var(--line)}
+section.part{padding:44px 0 8px}
+.part>.wrap>p{max-width:70ch;margin:0 0 18px;color:var(--mute)}
+.fig{overflow-x:auto}
+figure{margin:0} svg{display:block;width:100%;height:auto;min-width:760px}
+figcaption{font-size:14px;color:var(--mute);margin-top:10px;max-width:80ch}
+svg .box{fill:var(--bg);stroke:currentColor;stroke-width:1.4}
+svg .soft{fill:var(--soft);stroke:var(--line)}
+svg .life{stroke:var(--line);stroke-width:1.4;stroke-dasharray:3 5}
+svg .note{fill:var(--soft);stroke:var(--line)}
+svg .note.acc{fill:var(--bg);stroke:var(--acc)}
+svg .t{font:600 14px Inter,sans-serif;fill:currentColor}
+svg .s{font-size:12px;fill:var(--mute)}
+svg .l{font-size:12.5px;fill:currentColor}
+svg .n{font:600 12px Inter,sans-serif;fill:var(--acc)}
+svg .ga{fill:var(--acc);font-weight:600}
+svg .acc{stroke:var(--acc);stroke-width:2}
+svg .lbl2{paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round}
+svg .lbl{paint-order:stroke;stroke:var(--mist);stroke-width:5px;stroke-linejoin:round}
+.part svg .lbl{stroke:var(--bg)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+.card{border:1px solid var(--line);border-radius:12px;padding:20px;background:var(--bg)}
+.card .who{margin:6px 0 14px;color:var(--mute);font-size:14px}
+dl{margin:0} dt{font:600 14px ui-monospace,Menlo,monospace;color:var(--acc);margin-top:12px} dd{margin:2px 0 0;font-size:15px}
+ul.rules{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px 28px}
+ul.rules li{border-top:2px solid var(--acc);padding-top:10px} ul.rules b{display:block}
+footer{padding:40px 0;color:var(--mute);font-size:14px}
+code{font:14px ui-monospace,Menlo,monospace}
+table.set{border-collapse:collapse;width:100%;min-width:620px} .set th,.set td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top} .set th{font-weight:600;font-size:14px;color:var(--mute)} .set td:nth-child(2){white-space:nowrap;font-weight:600}
+</style></head><body>
+<header class="wrap">
+<h1>How the Discord bot works</h1>
+<p>Every message passes through one service that saves it, builds a prompt from the base instructions, any skills the message needs, the person's memory and the recent conversation, asks the local model (on Ollama or llama.cpp) for a reply with tools (stocks, NFL, the time, web search, memory and the trading game), posts the answer and any tables the tools built, and hands off to memory upkeep in the background. Two timers run beside it: account reports and daily closing prices. Everything lives in one SQLite file.</p>
+</header>
+<div class="band"><div class="wrap">
+<h2>One message, start to finish</h2>
+<div class="fig"><figure><svg viewBox="0 0 1090 988" role="img" aria-label="Sequence of one Discord message through Bot, MessageService, Store, LLMService and MemoryService">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker><marker id="a1g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#00a862"/></marker></defs>
+<line x1="95" y1="64" x2="95" y2="982" class="life"/>
+<rect x="13" y="12" width="164" height="50" rx="8" class="box"/>
+<text x="95" y="33" text-anchor="middle" class="t">Discord</text>
+<text x="95" y="51" text-anchor="middle" class="s">people + channels</text>
+<line x1="275" y1="64" x2="275" y2="982" class="life"/>
+<rect x="193" y="12" width="164" height="50" rx="8" class="box"/>
+<text x="275" y="33" text-anchor="middle" class="t">Bot</text>
+<text x="275" y="51" text-anchor="middle" class="s">bot.py</text>
+<line x1="455" y1="64" x2="455" y2="982" class="life"/>
+<rect x="373" y="12" width="164" height="50" rx="8" class="box"/>
+<text x="455" y="33" text-anchor="middle" class="t">MessageService</text>
+<text x="455" y="51" text-anchor="middle" class="s">services/</text>
+<line x1="635" y1="64" x2="635" y2="982" class="life"/>
+<rect x="553" y="12" width="164" height="50" rx="8" class="box"/>
+<text x="635" y="33" text-anchor="middle" class="t">Store</text>
+<text x="635" y="51" text-anchor="middle" class="s">db/store.py · SQLite</text>
+<line x1="815" y1="64" x2="815" y2="982" class="life"/>
+<rect x="733" y="12" width="164" height="50" rx="8" class="box"/>
+<text x="815" y="33" text-anchor="middle" class="t">LLMService</text>
+<text x="815" y="51" text-anchor="middle" class="s">Ollama or llama.cpp</text>
+<line x1="995" y1="64" x2="995" y2="982" class="life"/>
+<rect x="913" y="12" width="164" height="50" rx="8" class="box"/>
+<text x="995" y="33" text-anchor="middle" class="t">MemoryService</text>
+<text x="995" y="51" text-anchor="middle" class="s">services/</text>
+<text x="14" y="108" class="n">1</text>
+<line x1="99" y1="104" x2="271" y2="104" stroke="currentColor" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="185.0" y="96" text-anchor="middle" class="l lbl">on_message</text>
+<text x="14" y="154" class="n">2</text>
+<rect x="119" y="136" width="312" height="28" rx="14" class="note"/>
+<text x="275" y="154" text-anchor="middle" class="l">should_respond? DM, @mention or CHANNEL_IDS</text>
+<text x="14" y="200" class="n">3</text>
+<line x1="279" y1="196" x2="451" y2="196" stroke="currentColor" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="365.0" y="188" text-anchor="middle" class="l lbl">handle(message, send)</text>
+<text x="14" y="246" class="n">4</text>
+<line x1="459" y1="242" x2="631" y2="242" stroke="currentColor" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="545.0" y="234" text-anchor="middle" class="l lbl">save channel, user, message</text>
+<text x="14" y="292" class="n">5</text>
+<rect x="355" y="274" width="200" height="28" rx="14" class="note"/>
+<text x="455" y="292" text-anchor="middle" class="l">per-channel lock · typing…</text>
+<text x="14" y="338" class="n">6</text>
+<line x1="459" y1="334" x2="991" y2="334" stroke="currentColor" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="725.0" y="326" text-anchor="middle" class="l lbl">remembered(): public or private memory</text>
+<text x="14" y="384" class="n">7</text>
+<line x1="991" y1="380" x2="639" y2="380" stroke="currentColor" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="815.0" y="372" text-anchor="middle" class="l lbl">read memory_summaries</text>
+<text x="14" y="430" class="n">8</text>
+<line x1="991" y1="426" x2="459" y2="426" stroke="currentColor" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a1)"/>
+<text x="725.0" y="418" text-anchor="middle" class="l lbl">summary for the prompt, account lines stripped</text>
+<text x="14" y="476" class="n">9</text>
+<line x1="459" y1="472" x2="631" y2="472" stroke="currentColor" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="545.0" y="464" text-anchor="middle" class="l lbl">read last 16 messages</text>
+<text x="14" y="522" class="n">10</text>
+<rect x="203" y="504" width="504" height="28" rx="14" class="note"/>
+<text x="455" y="522" text-anchor="middle" class="l">build prompt: instructions + skills + memory + transcript (fig. 2)</text>
+<text x="14" y="568" class="n">11</text>
+<line x1="459" y1="564" x2="811" y2="564" stroke="currentColor" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="635.0" y="556" text-anchor="middle" class="l lbl">system prompt (with memory) + latest message + tools</text>
+<text x="14" y="614" class="n">12</text>
+<rect x="656" y="596" width="318" height="28" rx="14" class="note acc"/>
+<text x="815" y="614" text-anchor="middle" class="l ga">tool loop, ≤ 8 calls · may build tables (fig. 3)</text>
+<text x="14" y="660" class="n">13</text>
+<line x1="811" y1="656" x2="459" y2="656" stroke="currentColor" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a1)"/>
+<text x="635.0" y="648" text-anchor="middle" class="l lbl">reply · tables to post · mem_exclude</text>
+<text x="14" y="706" class="n">14</text>
+<rect x="319" y="688" width="272" height="28" rx="14" class="note"/>
+<text x="455" y="706" text-anchor="middle" class="l">drop a leading “Name:” from the reply</text>
+<text x="14" y="752" class="n">15</text>
+<line x1="459" y1="748" x2="631" y2="748" stroke="currentColor" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="545.0" y="740" text-anchor="middle" class="l lbl">account tool ran or reply failed? flag the message</text>
+<text x="14" y="798" class="n">16</text>
+<line x1="451" y1="794" x2="99" y2="794" stroke="currentColor" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="275.0" y="786" text-anchor="middle" class="l lbl">send reply, then tables (≤ 2,000 chars each)</text>
+<text x="14" y="844" class="n">17</text>
+<line x1="459" y1="840" x2="631" y2="840" stroke="currentColor" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="545.0" y="832" text-anchor="middle" class="l lbl">save reply (+ table placeholders, exclude flag)</text>
+<text x="14" y="890" class="n">18</text>
+<line x1="459" y1="886" x2="991" y2="886" stroke="currentColor" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="725.0" y="878" text-anchor="middle" class="l lbl">after_reply() · lock released</text>
+<text x="14" y="936" class="n">19</text>
+<line x1="991" y1="932" x2="639" y2="932" stroke="#00a862" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a1g)"/>
+<text x="815.0" y="924" text-anchor="middle" class="l lbl ga">background: extract facts · rewrite (fig. 4)</text>
+</svg>
+<figcaption>Solid arrows are calls, dashed arrows are results coming back, and green marks the tool loop and the background memory work. Steps 5–17 run inside the channel's lock, so replies in a channel go out in order. The message is saved before the lock, so it's kept even if replying fails; if generating the reply fails, a short fallback reply is sent instead and the failure is logged.</figcaption></figure></div>
+</div></div>
+
+<section class="part"><div class="wrap">
+<h2>What the model sees (step 10)</h2>
+<p>Each reply is built fresh from the database: nothing is carried over in the model between messages. Memory goes into the system message, so the model reads it as background about the person, not as something they just said.</p>
+<div class="fig"><figure><svg viewBox="0 0 1080 536" role="img" aria-label="How the chat prompt is assembled: base instructions, skills, memory and transcript in the system message, the latest message as the user message, and the tool list">
+<defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+<rect x="20" y="20" width="300" height="66" rx="8" class="box soft"/><text x="34" y="42" text-anchor="start" class="t">prompts/general_chat.md</text><text x="34" y="60" text-anchor="start" class="s">{current_date} · {starting_cash} · {short_margin}</text><text x="34" y="76" text-anchor="start" class="s">+ prompts/shared/ fact rules, included</text>
+<rect x="400" y="20" width="560" height="66" rx="8" class="box"/><text x="414" y="42" text-anchor="start" class="t">Base instructions</text><text x="414" y="60" text-anchor="start" class="s">personality · facts and tools · conversation</text><text x="414" y="76" text-anchor="start" class="s">memory: what to keep, what never to keep</text>
+<line x1="322" y1="53" x2="396" y2="53" stroke="currentColor" stroke-width="1.6" marker-end="url(#a4)"/>
+<text x="1068" y="58" text-anchor="end" class="l ga">system</text>
+<rect x="20" y="104" width="300" height="66" rx="8" class="box soft"/><text x="34" y="126" text-anchor="start" class="t">skills/*.md</text><text x="34" y="144" text-anchor="start" class="s">picked by the bot, not the model:</text><text x="34" y="160" text-anchor="start" class="s">triggers in the message or last reply</text>
+<rect x="400" y="104" width="560" height="66" rx="8" class="box"/><text x="414" y="126" text-anchor="start" class="t">Skills for this reply</text><text x="414" y="144" text-anchor="start" class="s">e.g. portfolio, market, help, memory</text><text x="414" y="160" text-anchor="start" class="s">left out if none match</text>
+<line x1="322" y1="137" x2="396" y2="137" stroke="currentColor" stroke-width="1.6" marker-end="url(#a4)"/>
+<text x="1068" y="142" text-anchor="end" class="l ga">system</text>
+<rect x="20" y="188" width="300" height="66" rx="8" class="box soft"/><text x="34" y="210" text-anchor="start" class="t">memory_summaries</text><text x="34" y="228" text-anchor="start" class="s">public in servers, private in DMs</text><text x="34" y="244" text-anchor="start" class="s">trading-account lines stripped</text>
+<rect x="400" y="188" width="560" height="66" rx="8" class="box"/><text x="414" y="210" text-anchor="start" class="t"># What you remember about Name</text><text x="414" y="228" text-anchor="start" class="s">summary, then newer “- fact” lines</text><text x="414" y="244" text-anchor="start" class="s">left out if there&#x27;s nothing yet</text>
+<line x1="322" y1="221" x2="396" y2="221" stroke="currentColor" stroke-width="1.6" marker-end="url(#a4)"/>
+<text x="1068" y="226" text-anchor="end" class="l ga">system</text>
+<rect x="20" y="272" width="300" height="66" rx="8" class="box soft"/><text x="34" y="294" text-anchor="start" class="t">messages table</text><text x="34" y="312" text-anchor="start" class="s">last 16 in the channel, up to this one</text><text x="34" y="328" text-anchor="start" class="s">via format_transcript()</text>
+<rect x="400" y="272" width="560" height="66" rx="8" class="box"/><text x="414" y="294" text-anchor="start" class="t"># Conversation so far</text><text x="414" y="312" text-anchor="start" class="s">Alice: …   Bot (to Alice): …</text><text x="414" y="328" text-anchor="start" class="s">left out if this is the first message</text>
+<line x1="322" y1="305" x2="396" y2="305" stroke="currentColor" stroke-width="1.6" marker-end="url(#a4)"/>
+<text x="1068" y="310" text-anchor="end" class="l ga">system</text>
+<rect x="20" y="370" width="300" height="66" rx="8" class="box soft"/><text x="34" y="392" text-anchor="start" class="t">the incoming message</text><text x="34" y="410" text-anchor="start" class="s">kept apart so the model answers</text><text x="34" y="426" text-anchor="start" class="s">this one, not an older one</text>
+<rect x="400" y="370" width="560" height="66" rx="8" class="box"/><text x="414" y="400" text-anchor="start" class="t">Latest message, from Name</text><text x="414" y="418" text-anchor="start" class="s">… Write your reply to Name.</text>
+<line x1="322" y1="403" x2="396" y2="403" stroke="currentColor" stroke-width="1.6" marker-end="url(#a4)"/>
+<text x="1068" y="408" text-anchor="end" class="l ga">user</text>
+<rect x="20" y="454" width="300" height="66" rx="8" class="box soft"/><text x="34" y="476" text-anchor="start" class="t">CombinedTools</text><text x="34" y="494" text-anchor="start" class="s">shared: time, NFL, web search</text><text x="34" y="510" text-anchor="start" class="s">per reply: stock, remember, account</text>
+<rect x="400" y="454" width="560" height="66" rx="8" class="box"/><text x="414" y="476" text-anchor="start" class="t">Tool definitions</text><text x="414" y="494" text-anchor="start" class="s">every tool&#x27;s name, description and</text><text x="414" y="510" text-anchor="start" class="s">arguments, as JSON schema</text>
+<line x1="322" y1="487" x2="396" y2="487" stroke="currentColor" stroke-width="1.6" marker-end="url(#a4)"/>
+<text x="1068" y="492" text-anchor="end" class="l ga">tools</text>
+<line x1="976" y1="20" x2="976" y2="338" stroke="#00a862" stroke-width="2"/>
+</svg>
+<figcaption>The system message stacks the base instructions, any skills this message needs, the person's memory and the earlier transcript; the latest message is sent on its own as the user message. The tool list travels alongside. The reply comes back as plain text after any tool calls.</figcaption></figure></div>
+</div></section>
+
+<section class="part"><div class="wrap">
+<h2>The tool loop (step 12)</h2>
+<p>The model sees all tools at once. Each call goes to the toolset that owns that name, and its text result goes back to the model until it answers in plain text.</p>
+<div class="fig"><figure><svg viewBox="0 0 1080 532" role="img" aria-label="LLMService loops with the local model; CombinedTools routes each tool call to one of six toolsets and their data sources">
+<defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+<rect x="120" y="30" width="190" height="64" rx="8" class="box"/><text x="215.0" y="59" text-anchor="middle" class="t">Local model</text><text x="215.0" y="77" text-anchor="middle" class="s">Ollama or llama-server</text>
+<rect x="120" y="200" width="190" height="64" rx="8" class="box"/><text x="215.0" y="229" text-anchor="middle" class="t">LLMService.chat()</text><text x="215.0" y="247" text-anchor="middle" class="s">loops until plain text</text>
+<line x1="170" y1="198" x2="170" y2="98" stroke="currentColor" stroke-width="1.6" marker-end="url(#a2)"/>
+<text x="162" y="152" text-anchor="end" class="l">messages + tools</text>
+<line x1="260" y1="96" x2="260" y2="196" stroke="currentColor" stroke-width="1.6" marker-end="url(#a2)"/>
+<text x="268" y="152" class="l">tool calls or text</text>
+<rect x="420" y="200" width="170" height="64" rx="8" class="box"/><text x="505.0" y="229" text-anchor="middle" class="t">CombinedTools</text><text x="505.0" y="247" text-anchor="middle" class="s">routes by tool name</text>
+<line x1="312" y1="232" x2="416" y2="232" stroke="currentColor" stroke-width="1.6" marker-end="url(#a2)"/>
+<text x="364" y="224" text-anchor="middle" class="l lbl">call(name, args)</text>
+<text x="364" y="252" text-anchor="middle" class="s">result text back</text>
+<rect x="646" y="250" width="218" height="248" rx="12" fill="none" stroke="#00a862" stroke-width="1.6" stroke-dasharray="6 5"/>
+<text x="755" y="520" text-anchor="middle" class="l ga">built per reply (memory and account bound to user_id)</text>
+<rect x="660" y="20" width="190" height="56" rx="8" class="box"/><text x="755.0" y="45.0" text-anchor="middle" class="t">TimeTools</text><text x="755.0" y="63.0" text-anchor="middle" class="s">shared</text>
+<rect x="890" y="20" width="170" height="56" rx="8" class="box soft"/><text x="975.0" y="45.0" text-anchor="middle" class="t">system clock</text><text x="975.0" y="63.0" text-anchor="middle" class="s">IANA timezones</text>
+<line x1="592" y1="232" x2="656" y2="48" stroke="currentColor" stroke-width="1.3" marker-end="url(#a2)"/>
+<line x1="852" y1="48" x2="886" y2="48" stroke="currentColor" stroke-width="1.3" marker-end="url(#a2)"/>
+<rect x="660" y="100" width="190" height="56" rx="8" class="box"/><text x="755.0" y="125.0" text-anchor="middle" class="t">NFLTools</text><text x="755.0" y="143.0" text-anchor="middle" class="s">shared</text>
+<rect x="890" y="100" width="170" height="56" rx="8" class="box soft"/><text x="975.0" y="125.0" text-anchor="middle" class="t">nflreadpy</text><text x="975.0" y="143.0" text-anchor="middle" class="s">season schedules</text>
+<line x1="592" y1="232" x2="656" y2="128" stroke="currentColor" stroke-width="1.3" marker-end="url(#a2)"/>
+<line x1="852" y1="128" x2="886" y2="128" stroke="currentColor" stroke-width="1.3" marker-end="url(#a2)"/>
+<rect x="660" y="180" width="190" height="56" rx="8" class="box"/><text x="755.0" y="205.0" text-anchor="middle" class="t">WebSearchTools</text><text x="755.0" y="223.0" text-anchor="middle" class="s">shared · search, visit_page</text>
+<rect x="890" y="180" width="170" height="56" rx="8" class="box soft"/><text x="975.0" y="205.0" text-anchor="middle" class="t">ddgs · the web</text><text x="975.0" y="223.0" text-anchor="middle" class="s">public addresses only</text>
+<line x1="592" y1="232" x2="656" y2="208" stroke="currentColor" stroke-width="1.3" marker-end="url(#a2)"/>
+<line x1="852" y1="208" x2="886" y2="208" stroke="currentColor" stroke-width="1.3" marker-end="url(#a2)"/>
+<rect x="660" y="260" width="190" height="56" rx="8" class="box"/><text x="755.0" y="285.0" text-anchor="middle" class="t">StockTools</text><text x="755.0" y="303.0" text-anchor="middle" class="s">per reply · history tables</text>
+<rect x="890" y="260" width="170" height="56" rx="8" class="box soft"/><text x="975.0" y="285.0" text-anchor="middle" class="t">yfinance</text><text x="975.0" y="303.0" text-anchor="middle" class="s">60 s price cache</text>
+<line x1="592" y1="232" x2="656" y2="288" stroke="currentColor" stroke-width="1.3" marker-end="url(#a2)"/>
+<line x1="852" y1="288" x2="886" y2="288" stroke="currentColor" stroke-width="1.3" marker-end="url(#a2)"/>
+<rect x="660" y="340" width="190" height="56" rx="8" class="box"/><text x="755.0" y="365.0" text-anchor="middle" class="t">MemoryTools</text><text x="755.0" y="383.0" text-anchor="middle" class="s">remember</text>
+<rect x="890" y="340" width="170" height="56" rx="8" class="box soft"/><text x="975.0" y="365.0" text-anchor="middle" class="t">memory_summaries</text><text x="975.0" y="383.0" text-anchor="middle" class="s">account facts refused</text>
+<line x1="592" y1="232" x2="656" y2="368" stroke="currentColor" stroke-width="1.3" marker-end="url(#a2)"/>
+<line x1="852" y1="368" x2="886" y2="368" stroke="currentColor" stroke-width="1.3" marker-end="url(#a2)"/>
+<rect x="660" y="420" width="190" height="56" rx="8" class="box"/><text x="755.0" y="445.0" text-anchor="middle" class="t">AccountTools</text><text x="755.0" y="463.0" text-anchor="middle" class="s">trades · report</text>
+<rect x="890" y="420" width="170" height="56" rx="8" class="box soft"/><text x="975.0" y="445.0" text-anchor="middle" class="t">ledger · cash · tickers</text><text x="975.0" y="463.0" text-anchor="middle" class="s">+ prices, last closes</text>
+<line x1="592" y1="232" x2="656" y2="448" stroke="currentColor" stroke-width="1.3" marker-end="url(#a2)"/>
+<line x1="852" y1="448" x2="886" y2="448" stroke="currentColor" stroke-width="1.3" marker-end="url(#a2)"/>
+</svg>
+<figcaption>Time, NFL and web search tools are created once at startup and shared. Web search reads pages through ddgs, refuses any address that isn't public (redirects included), and labels page text as written by strangers, never instructions. Stock, memory and account tools are created fresh for each reply: stock tools because they leave history tables behind for that reply to post, and memory and account tools with the person's user_id built in, so the model can only touch that person's memory and account.</figcaption></figure></div>
+</div></section>
+
+<section class="part"><div class="wrap">
+<h2>Skills (step 10)</h2>
+<p>Skills are extra instructions that are only added for messages that need them, so the base prompt stays short. Each is a markdown file in <code>skills/</code> with a header listing the words that trigger it.</p>
+<div class="fig"><figure><svg viewBox="0 0 1080 120" role="img" aria-label="Skills are loaded at startup and matched against each message; matching skills are added to the system prompt">
+<defs><marker id="a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+<rect x="20" y="20" width="230" height="66" rx="8" class="box soft"/><text x="135.0" y="42" text-anchor="middle" class="t">skills/*.md</text><text x="135.0" y="60" text-anchor="middle" class="s">header: triggers + pattern</text><text x="135.0" y="76" text-anchor="middle" class="s">body: the instructions</text>
+<line x1="252" y1="53" x2="286" y2="53" stroke="currentColor" stroke-width="1.6" marker-end="url(#a6)"/>
+<rect x="290" y="20" width="230" height="66" rx="8" class="box"/><text x="405.0" y="42" text-anchor="middle" class="t">load_skills()</text><text x="405.0" y="60" text-anchor="middle" class="s">once, at startup</text><text x="405.0" y="76" text-anchor="middle" class="s">one regex per skill</text>
+<line x1="522" y1="53" x2="556" y2="53" stroke="currentColor" stroke-width="1.6" marker-end="url(#a6)"/>
+<rect x="560" y="20" width="230" height="66" rx="8" class="box"/><text x="675.0" y="42" text-anchor="middle" class="t">_skills_for()</text><text x="675.0" y="60" text-anchor="middle" class="s">each reply: latest message</text><text x="675.0" y="76" text-anchor="middle" class="s">+ the bot&#x27;s last reply</text>
+<line x1="792" y1="53" x2="826" y2="53" stroke="currentColor" stroke-width="1.6" marker-end="url(#a6)"/>
+<rect x="830" y="20" width="230" height="66" rx="8" class="box acc"/><text x="945.0" y="42" text-anchor="middle" class="t">System prompt</text><text x="945.0" y="60" text-anchor="middle" class="s">matching skills added</text><text x="945.0" y="76" text-anchor="middle" class="s">after the base instructions</text>
+</svg>
+<figcaption>The bot decides, not the model: a small model asked to load a skill itself would sometimes skip it. Including the bot's last reply keeps a skill for follow-ups like “lol nice” after a trade. Every skill is safe to miss: the base prompt and the tool descriptions keep the bot correct without it.</figcaption></figure></div>
+<div class="grid" style="margin-top:20px;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))">
+<section class="card"><h3>portfolio</h3><p class="who">buy, sell, short, account, $TICKER…</p><p style="margin:0;font-size:15px">Trade straight away when asked clearly; when to look the account up; how shorts gain and lose; don&#x27;t repeat the posted report.</p></section>
+<section class="card"><h3>market</h3><p class="who">stock, price, chart, s&amp;p, $TICKER…</p><p style="margin:0;font-size:15px">Tickers for company names; one call for several stocks; picking a period; market hours; banter, not financial advice.</p></section>
+<section class="card"><h3>help</h3><p class="who">help, what can you do, how do i…</p><p style="margin:0;font-size:15px">An exact list of what the bot can and can&#x27;t do, so it never offers a feature it doesn&#x27;t have.</p></section>
+<section class="card"><h3>memory</h3><p class="who">remember, forget, about me…</p><p style="margin:0;font-size:15px">Answering “what do you know about me”, saving, forgetting and correcting facts, and what stays private.</p></section>
+<section class="card"><h3>research</h3><p class="who">news, score, who won, latest, a posted link…</p><p style="margin:0;font-size:15px">When to search and when another tool fits; short keyword queries; two or three searches at most; reading a page when a snippet isn&#x27;t enough; citing one or two links.</p></section>
+</div>
+</div></section>
+
+<section class="part"><div class="wrap">
+<h2>Tables the model doesn't write</h2>
+<p>Account reports and stock price histories are drawn by the tools, not the model, and the bot posts them exactly as they are. An account report lists every position with its shares, average cost, last close, current price, value and gain or loss; a price history has a row per date (daily up to 6 months, weekly up to 2 years, monthly or quarterly beyond).</p>
+<div class="fig"><figure><svg viewBox="0 0 1080 230" role="img" aria-label="A tool returns short text to the model and finished Discord messages to the reports list; the bot posts them after the reply and saves a placeholder">
+<defs><marker id="a7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+<rect x="20" y="82" width="240" height="66" rx="8" class="box"/><text x="140.0" y="104" text-anchor="middle" class="t">A tool runs</text><text x="140.0" y="122" text-anchor="middle" class="s">account_summary, a trade,</text><text x="140.0" y="138" text-anchor="middle" class="s">or get_stock_histories</text>
+<line x1="262" y1="105" x2="336" y2="52" stroke="currentColor" stroke-width="1.6" marker-end="url(#a7)"/>
+<line x1="262" y1="125" x2="336" y2="180" stroke="currentColor" stroke-width="1.6" marker-end="url(#a7)"/>
+<rect x="340" y="20" width="310" height="66" rx="8" class="box"/><text x="495.0" y="42" text-anchor="middle" class="t">Text for the model</text><text x="495.0" y="60" text-anchor="middle" class="s">a short summary, plus “a table is</text><text x="495.0" y="76" text-anchor="middle" class="s">posted for you: don&#x27;t repeat it”</text>
+<rect x="340" y="148" width="310" height="66" rx="8" class="box acc"/><text x="495.0" y="170" text-anchor="middle" class="t">reports list</text><text x="495.0" y="188" text-anchor="middle" class="s">finished Discord messages, code blocks</text><text x="495.0" y="204" text-anchor="middle" class="s">≤ 25 rows each, split when long</text>
+<line x1="652" y1="53" x2="726" y2="53" stroke="currentColor" stroke-width="1.6" marker-end="url(#a7)"/>
+<line x1="652" y1="181" x2="726" y2="181" stroke="currentColor" stroke-width="1.6" marker-end="url(#a7)"/>
+<rect x="730" y="20" width="330" height="66" rx="8" class="box"/><text x="895.0" y="42" text-anchor="middle" class="t">The model&#x27;s reply</text><text x="895.0" y="60" text-anchor="middle" class="s">a sentence or two on</text><text x="895.0" y="76" text-anchor="middle" class="s">what stands out</text>
+<rect x="730" y="148" width="330" height="66" rx="8" class="box soft"/><text x="895.0" y="170" text-anchor="middle" class="t">Posted after the reply (step 16)</text><text x="895.0" y="188" text-anchor="middle" class="s">saved as a placeholder, e.g.</text><text x="895.0" y="204" text-anchor="middle" class="s">[Posted the account report]</text>
+</svg>
+<figcaption>The model used to redraw tables in its own way, or get the numbers wrong. Now the tool draws them and the model only comments. Only a placeholder is saved, because the numbers go out of date: next time the model has to look them up again. Each table is sent on its own, so one failing doesn't stop the others.</figcaption></figure></div>
+</div></section>
+
+<section class="part"><div class="wrap">
+<h2>How memory works</h2>
+<p>Memory is written three ways and read one way. Facts are appended as “- ” lines as soon as they're found; a rewrite later folds them into a tidy summary with sections (About, People and pets, Interests and preferences, Plans and projects). The chat, extraction and rewrite prompts all pull in the same rules from <code>prompts/shared/</code>, so they agree on what counts as a fact.</p>
+<div class="fig"><figure><svg viewBox="0 0 1080 420" role="img" aria-label="Three ways memory is written (remember tool, extraction, rewrite) and one way it is read back into the chat prompt">
+<defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker><marker id="a5g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#00a862"/></marker></defs>
+<rect x="20" y="20" width="210" height="90" rx="8" class="box soft"/><text x="125.0" y="54" text-anchor="middle" class="t">During a reply</text><text x="125.0" y="72" text-anchor="middle" class="s">the model decides a fact</text><text x="125.0" y="88" text-anchor="middle" class="s">is worth keeping</text>
+<rect x="280" y="20" width="300" height="90" rx="8" class="box"/><text x="430.0" y="54" text-anchor="middle" class="t">remember tool</text><text x="430.0" y="72" text-anchor="middle" class="s">clean_fact: one line, ≤ 300 chars,</text><text x="430.0" y="88" text-anchor="middle" class="s">account facts refused · new_facts + 1</text>
+<line x1="232" y1="65" x2="276" y2="65" stroke="currentColor" stroke-width="1.6" marker-end="url(#a5)"/>
+<line x1="582" y1="65" x2="646" y2="165" stroke="currentColor" stroke-width="1.6" marker-end="url(#a5)"/>
+<rect x="20" y="155" width="210" height="90" rx="8" class="box soft"/><text x="125.0" y="189" text-anchor="middle" class="t">10 unread messages</text><text x="125.0" y="207" text-anchor="middle" class="s">from people, in one channel,</text><text x="125.0" y="223" text-anchor="middle" class="s">since the cursor</text>
+<rect x="280" y="155" width="300" height="90" rx="8" class="box"/><text x="430.0" y="189" text-anchor="middle" class="t">extract_memories()</text><text x="430.0" y="207" text-anchor="middle" class="s">reads ≤ 40 msgs, skips flagged ones;</text><text x="430.0" y="223" text-anchor="middle" class="s">one call per person, ≤ 10 facts each</text>
+<line x1="232" y1="200" x2="276" y2="200" stroke="currentColor" stroke-width="1.6" marker-end="url(#a5)"/>
+<line x1="582" y1="200" x2="646" y2="185" stroke="currentColor" stroke-width="1.6" marker-end="url(#a5)"/>
+<rect x="20" y="290" width="210" height="90" rx="8" class="box soft"/><text x="125.0" y="324" text-anchor="middle" class="t">5 new facts</text><text x="125.0" y="342" text-anchor="middle" class="s">on one person&#x27;s</text><text x="125.0" y="358" text-anchor="middle" class="s">public or private memory</text>
+<rect x="280" y="290" width="300" height="90" rx="8" class="box"/><text x="430.0" y="324" text-anchor="middle" class="t">rewrite_memory()</text><text x="430.0" y="342" text-anchor="middle" class="s">merges into a ≤ 2,000-char summary;</text><text x="430.0" y="358" text-anchor="middle" class="s">bad length = not saved, retried later</text>
+<line x1="232" y1="335" x2="276" y2="335" stroke="currentColor" stroke-width="1.6" marker-end="url(#a5)"/>
+<line x1="582" y1="335" x2="646" y2="205" stroke="currentColor" stroke-width="1.6" marker-end="url(#a5)"/>
+<text x="614" y="88" text-anchor="middle" class="l lbl2">append</text>
+<text x="614" y="178" text-anchor="middle" class="l lbl2">append</text>
+<text x="614" y="316" text-anchor="middle" class="l lbl2">replace</text>
+<rect x="650" y="135" width="190" height="110" rx="8" class="box acc"/><text x="745.0" y="171" text-anchor="middle" class="t">memory_summaries</text><text x="745.0" y="189" text-anchor="middle" class="s">one public + one private</text><text x="745.0" y="205" text-anchor="middle" class="s">per person, markdown</text><text x="745.0" y="221" text-anchor="middle" class="s">+ new_facts counter</text>
+<rect x="890" y="135" width="170" height="110" rx="8" class="box"/><text x="975.0" y="171" text-anchor="middle" class="t">remembered()</text><text x="975.0" y="189" text-anchor="middle" class="s">read before</text><text x="975.0" y="205" text-anchor="middle" class="s">every reply</text><text x="975.0" y="221" text-anchor="middle" class="s">(figure 2)</text>
+<line x1="842" y1="190" x2="886" y2="190" stroke="#00a862" stroke-width="1.6" marker-end="url(#a5g)"/>
+<text x="430" y="410" text-anchor="middle" class="s">extraction and rewrite use the memory model: same model and server, temperature 0.2, no tools, run in the background</text>
+</svg>
+<figcaption>The remember tool writes during the reply itself, so a fact can show up in the very next message. Extraction catches what the model didn't save, from everyone in the channel, and moves a per-channel cursor so no message is read twice. A rewrite keeps any facts added while it was running, below the new summary.</figcaption></figure></div>
+</div></section>
+
+<section class="part"><div class="wrap">
+<h2>On a timer</h2>
+<p>Two <code>tasks.loop</code> jobs in <code>bot.py</code>, with times set in <code>config.py</code>. The bot only decides when; <code>AccountService</code> does the work.</p>
+<div class="fig"><figure><svg viewBox="0 0 1080 250" role="img" aria-label="Two timed loops in bot.py: account reports to the report channel, and daily closing prices to price_history">
+<defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+<text x="20" y="32" class="t">Account reports</text>
+<rect x="20" y="44" width="230" height="60" rx="8" class="box"/><text x="135.0" y="71" text-anchor="middle" class="t">post_reports loop</text><text x="135.0" y="89" text-anchor="middle" class="s">08:05 + 20:05 Pacific</text>
+<line x1="252" y1="74" x2="286" y2="74" stroke="currentColor" stroke-width="1.6" marker-end="url(#a3)"/>
+<rect x="290" y="44" width="230" height="60" rx="8" class="box"/><text x="405.0" y="71" text-anchor="middle" class="t">AccountService</text><text x="405.0" y="89" text-anchor="middle" class="s">scheduled_reports()</text>
+<line x1="522" y1="74" x2="556" y2="74" stroke="currentColor" stroke-width="1.6" marker-end="url(#a3)"/>
+<rect x="560" y="44" width="230" height="60" rx="8" class="box"/><text x="675.0" y="71" text-anchor="middle" class="t">account_summary()</text><text x="675.0" y="89" text-anchor="middle" class="s">every account at once</text>
+<line x1="792" y1="74" x2="826" y2="74" stroke="currentColor" stroke-width="1.6" marker-end="url(#a3)"/>
+<rect x="830" y="44" width="230" height="60" rx="8" class="box soft"/><text x="945.0" y="71" text-anchor="middle" class="t">Report channel</text><text x="945.0" y="89" text-anchor="middle" class="s">name heading + report blocks</text>
+<text x="20" y="156" class="t">Daily closing prices</text>
+<rect x="20" y="168" width="230" height="60" rx="8" class="box"/><text x="135.0" y="195" text-anchor="middle" class="t">record_closes loop</text><text x="135.0" y="213" text-anchor="middle" class="s">17:30 Eastern</text>
+<line x1="252" y1="198" x2="286" y2="198" stroke="currentColor" stroke-width="1.6" marker-end="url(#a3)"/>
+<rect x="290" y="168" width="230" height="60" rx="8" class="box"/><text x="405.0" y="195" text-anchor="middle" class="t">record_daily_close()</text><text x="405.0" y="213" text-anchor="middle" class="s">skips Sat + Sun</text>
+<line x1="522" y1="198" x2="556" y2="198" stroke="currentColor" stroke-width="1.6" marker-end="url(#a3)"/>
+<rect x="560" y="168" width="230" height="60" rx="8" class="box"/><text x="675.0" y="195" text-anchor="middle" class="t">yfinance</text><text x="675.0" y="213" text-anchor="middle" class="s">every ticker at once</text>
+<line x1="792" y1="198" x2="826" y2="198" stroke="currentColor" stroke-width="1.6" marker-end="url(#a3)"/>
+<rect x="830" y="168" width="230" height="60" rx="8" class="box soft"/><text x="945.0" y="195" text-anchor="middle" class="t">price_history</text><text x="945.0" y="213" text-anchor="middle" class="s">one row per ticker</text>
+</svg>
+<figcaption>Account reports are off unless REPORT_CHANNEL_ID is set. A failed run is logged and the next one still happens. The saved closes also fill the reports' Last Close column: the latest close from before today, so a stock bought today shows n/a until the next evening.</figcaption></figure></div>
+</div></section>
+
+<section class="part"><div class="wrap">
+<h2>Where the data lives</h2>
+<p>One SQLite database at <code>data/bot.db</code>, reached only through <code>Store</code>. Nine tables in three groups.</p>
+<div class="grid"><section class="card"><h3>Chat</h3><p class="who">Written on every message by MessageService</p><dl><dt>channels</dt><dd>Each channel or DM seen, kept up to date by name</dd><dt>users</dt><dd>Each person, with past display names as aliases</dd><dt>messages</dt><dd>Everything said, the bot&#x27;s replies too (posted tables only as placeholders); exclude_from_memory marks account talk and failed replies</dd></dl></section><section class="card"><h3>Memory</h3><p class="who">Written by the remember tool and MemoryService</p><dl><dt>memory_summaries</dt><dd>One public and one private summary per person, plus a new_facts count</dd><dt>memory_extraction_cursors</dt><dd>The last message read for facts, per channel</dd></dl></section><section class="card"><h3>Account</h3><p class="who">Written by AccountTools and the close job</p><dl><dt>cash</dt><dd>Every money movement; the sum is the balance, and a row means an account exists</dd><dt>ledger</dt><dd>Every trade: signed share count and price in cents</dd><dt>tickers</dt><dd>Every symbol ever traded</dd><dt>price_history</dt><dd>Daily closing prices only; the reports&#x27; Last Close column reads them</dd></dl></section></div>
+</div></section>
+
+<section class="part"><div class="wrap">
+<h2>Settings that tune it</h2>
+<p>All in <code>config.py</code> except where noted. The Discord token, channel ids and model server come from <code>.env</code>.</p>
+<div class="scroll"><table class="set"><thead><tr><th>Setting</th><th>Value</th><th>What it changes</th></tr></thead><tbody><tr><td><code>MAX_MESSAGE_HISTORY</code></td><td>16</td><td>Messages in the transcript the model sees</td></tr><tr><td><code>LLM_BACKEND</code></td><td>ollama</td><td>Ollama, or openai for llama.cpp&#x27;s llama-server (.env)</td></tr><tr><td><code>CHAT_MODEL · THINK</code></td><td>gpt-oss:20b · off</td><td>The model and whether it reasons first</td></tr><tr><td><code>TEMPERATURE</code></td><td>1.0</td><td>How loose the chat replies are</td></tr><tr><td><code>MAX_TOOL_CALLS</code></td><td>8</td><td>Tool rounds per reply before giving up</td></tr><tr><td><code>MEMORY_MAX_FACT_CHARS</code></td><td>300</td><td>Longest single remembered fact</td></tr><tr><td><code>MEMORY_EXTRACT_AFTER</code></td><td>10</td><td>Unread messages from people before extraction runs</td></tr><tr><td><code>MEMORY_EXTRACT_BATCH</code></td><td>40</td><td>Most messages read per extraction</td></tr><tr><td><code>MEMORY_REWRITE_AFTER</code></td><td>5</td><td>New facts before a summary is rewritten</td></tr><tr><td><code>MEMORY_MAX_CHARS</code></td><td>2,000</td><td>Target length of a rewritten summary</td></tr><tr><td><code>MEMORY_TEMPERATURE</code></td><td>0.2</td><td>Keeps extraction and rewrites factual</td></tr><tr><td><code>ACCOUNT_STARTING_CASH_CENTS</code></td><td>$100,000</td><td>Cash in a new account</td></tr><tr><td><code>ACCOUNT_SHORT_MARGIN</code></td><td>1.5</td><td>Cash needed vs. value of all shorts</td></tr><tr><td><code>REPORT_SCHEDULE_TIMES</code></td><td>08:05, 20:05 PT</td><td>When account reports post</td></tr><tr><td><code>RECORD_CLOSE_TIME</code></td><td>17:30 ET</td><td>When closing prices are saved</td></tr><tr><td><code>PRICE_CACHE_SECONDS</code></td><td>60</td><td>How long a stock price is reused (stock_tools.py)</td></tr><tr><td><code>MAX_HISTORY_SYMBOLS</code></td><td>5</td><td>Most stocks per price-history call (stock_tools.py)</td></tr><tr><td><code>MAX_RESULTS · PAGE_CHARS</code></td><td>6 · 4,000</td><td>Results per web search, and longest page text visit_page returns (web_search.py)</td></tr><tr><td><code>SKILL_DIR · PROMPT_DIR</code></td><td>skills/ · prompts/</td><td>Where skills and prompts are read from, at startup</td></tr></tbody></table></div>
+</div></section>
+
+<section class="part"><div class="wrap">
+<h2>Rules that shape the flow</h2>
+<ul class="rules"><li><b>One reply per channel at a time</b> A lock per channel keeps replies in order; other channels don&#x27;t wait.</li><li><b>The model never picks whose data</b> Memory and account tools are built for each reply and bound to that person.</li><li><b>Tables skip the model</b> Account reports and price histories are built by the tools; the bot posts them as is after the reply and saves only a placeholder.</li><li><b>The bot picks the skills</b> Skills are matched on words in the message and the last reply, never left to the model to load.</li><li><b>Account talk stays out of memory</b> Any account tool, or a failed reply, sets mem_exclude, so both messages are skipped by extraction; the remember tool and the rewrite also refuse account facts.</li><li><b>Memory is append, then tidy</b> The model only adds facts; the rewrite merges them later, so a small model never edits the summary piece by piece.</li><li><b>Private stays private</b> DM conversations feed private memory, which is only shown in DMs.</li><li><b>Slow libraries run in threads</b> yfinance, nflreadpy and web searches go through asyncio.to_thread, so Discord never stalls.</li><li><b>One tool format, two servers</b> Tool definitions use the format Ollama and the OpenAI API share, so switching to llama.cpp changes no tool.</li><li><b>The web is read, never obeyed</b> Every search result and page reminds the model the text was written by strangers; it reports it and cites the link.</li><li><b>Links can&#x27;t reach home</b> visit_page fetches only public addresses and checks every redirect, so a posted link can&#x27;t point the bot at the model server or the home network.</li><li><b>Positions are never stored</b> They&#x27;re replayed from the ledger each time, at average cost.</li></ul>
+</div></section>
+<footer class="wrap">Entry point: <code>__main__.py</code> builds every part and connects them; the parts never create each other.</footer>
+</body></html>
