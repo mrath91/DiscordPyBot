@@ -27,7 +27,7 @@ TOOL_NAMES = ("web_search", "visit_page")
 
 # How many results every search returns. Fixed here, not chosen by the model:
 # each result means a page fetch, and a model asking for 50 would mean 50.
-MAX_RESULTS = 10
+MAX_RESULTS = 6
 # Longest snippet per search result, and longest page text visit_page returns,
 # in characters, so a search or one long article can't swamp the model's context
 SNIPPET_CHARS = 500

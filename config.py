@@ -54,7 +54,7 @@ DATA_DIR: Path = PROJECT_DIR / os.environ.get("DATA_DIR", "data")
 
 
 # How many of a channel's most recent messages the chat model sees
-MAX_MESSAGE_HISTORY: int = 20
+MAX_MESSAGE_HISTORY: int = 16
 
 # Memory: each person has a markdown summary (public and private). The chat
 # model appends new facts to it; once MEMORY_REWRITE_AFTER facts have been
