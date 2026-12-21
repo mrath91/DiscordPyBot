@@ -7,7 +7,7 @@ from datetime import datetime, UTC
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # The tools TimeTools offers, for startup to list
-TOOL_NAMES = ("get_current_UTC_timestamp", "get_current_datetime_timestamp")
+TOOL_NAMES = ("get_current_datetime",)
 
 
 class TimeTools:
@@ -21,15 +21,7 @@ class TimeTools:
         return [{
             "type": "function",
             "function": {
-                "name": "get_current_UTC_timestamp",
-                "description": "Get the current time as a Unix timestamp (seconds since 1970, UTC).",
-                "parameters": {"type": "object", "properties": {}, "required": []},
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "get_current_datetime_timestamp",
+                "name": "get_current_datetime",
                 "description": "Get the current date and time in a timezone.",
                 "parameters": {
                     "type": "object",
@@ -50,9 +42,7 @@ class TimeTools:
         call comes back as text too, so the model can correct itself.
         """
         try:
-            if name == "get_current_UTC_timestamp":
-                return str(datetime.now(UTC).timestamp())
-            if name == "get_current_datetime_timestamp":
+            if name == "get_current_datetime":
                 return self.current_datetime(arguments)
         except ValueError as e:
             return f"Error: {e}"
