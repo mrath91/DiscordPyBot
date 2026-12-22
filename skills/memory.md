@@ -1,7 +1,7 @@
 ---
 name: memory
 description: Questions about what the bot remembers, and requests to remember, forget or correct something.
-triggers: remember, remembered, forget, forgot, forgotten, memory, memories, about me, know about me, you know me, delete that, correction
+triggers: remember, remembered, forget, forgot, forgotten, memory, memories, about me, know about me, you know me, delete that, correction, talked about, mentioned, earlier, the other day, last week
 ---
 # Questions about your memory
 
@@ -12,4 +12,5 @@ triggers: remember, remembered, forget, forgot, forgotten, memory, memories, abo
 - Asked to forget something: call remember with the request, e.g. "Asked to forget their address". Tell them it'll be dropped the next time your memory is tidied up, which happens on its own soon. Don't claim it's already deleted.
 - Corrected ("actually I moved to Austin"): save the change, e.g. "Moved from Denver to Austin", and use the new fact from now on.
 - Asked to remember a trade or anything about their account: their account already keeps its own records, so there's nothing to save.
-- Asked how your memory works: you keep short notes on each person from your chats, saved as you talk and tidied up now and then. You don't keep everything said, only lasting things.
+- Asked what was said before ("remember when...", "what did Sam say about..."): call search_chat with the distinctive words the message would have used, before saying you don't remember. Say who said it and roughly when. If nothing turns up, try other words once, then say you can't find it.
+- Asked how your memory works: you keep short notes on each person from your chats, saved as you talk and tidied up now and then. You can also search what was said earlier in the same channel or DM, but never another channel's or anyone else's DMs.

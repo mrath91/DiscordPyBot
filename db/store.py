@@ -8,6 +8,7 @@ the rest of the bot calls Store's methods and gets plain model objects back.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import datetime, UTC
 from pathlib import Path
@@ -41,6 +42,7 @@ def create_db_engine(path: Path | str) -> Engine:
     # Only creates missing tables: it never changes a table that already exists
     Base.metadata.create_all(engine)
     _add_missing_columns(engine)
+    _create_message_search(engine)
     return engine
 
 
@@ -56,6 +58,95 @@ def _add_missing_columns(engine: Engine) -> None:
             connection.execute(text(
                 "ALTER TABLE messages ADD COLUMN exclude_from_memory BOOLEAN NOT NULL DEFAULT 0"
             ))
+
+
+# Full-text search over messages, for BM25-ranked search (FTS5's bm25()).
+#
+# messages_fts is an index, not a table the bot writes to: the triggers keep it
+# in step with messages, so code only ever writes messages. Each row's rowid is
+# its message's discord_id, so a search joins back with
+# messages.discord_id = messages_fts.rowid for the author, channel and flags.
+#
+# It keeps its own copy of the text rather than reading it from messages
+# (FTS5's "external content" mode): that mode needs messages' rowid to be
+# discord_id, and it isn't (the column is BIGINT, not INTEGER PRIMARY KEY), so
+# VACUUM could renumber it and quietly break the index. Messages are short, so
+# the copy costs little.
+#
+# The porter tokenizer matches word forms ("trade", "trades", "trading"), and
+# remove_diacritics makes "café" match "cafe".
+#
+# Not an ORM model: create_all can't create virtual tables, and nothing should
+# write to it directly. To remove it, drop the table and the three triggers.
+_MESSAGE_SEARCH_DDL = (
+    """
+    CREATE VIRTUAL TABLE messages_fts USING fts5(
+        content,
+        tokenize = 'porter unicode61 remove_diacritics 2'
+    )
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
+        INSERT INTO messages_fts (rowid, content) VALUES (new.discord_id, new.content);
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
+        DELETE FROM messages_fts WHERE rowid = old.discord_id;
+    END
+    """,
+    # Only when the text changes: flag updates like exclude_from_memory don't
+    # touch the index
+    """
+    CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE OF content ON messages BEGIN
+        DELETE FROM messages_fts WHERE rowid = old.discord_id;
+        INSERT INTO messages_fts (rowid, content) VALUES (new.discord_id, new.content);
+    END
+    """,
+    # Messages saved before the index existed
+    "INSERT INTO messages_fts (rowid, content) SELECT discord_id, content FROM messages",
+)
+
+
+def _create_message_search(engine: Engine) -> None:
+    """
+    Creates messages_fts and the triggers that keep it up to date, and indexes
+    the messages already saved, if the database doesn't have it yet. All in one
+    transaction: if any step fails, none of it is kept, and it's tried again on
+    the next start.
+    """
+    if inspect(engine).has_table("messages_fts"):
+        return
+    with engine.begin() as connection:
+        for statement in _MESSAGE_SEARCH_DDL:
+            connection.execute(text(statement))
+
+
+# Store.search_messages: the best matches in messages_fts, joined back to
+# messages for the filters. bm25() is lower for a better match, so ascending
+# order puts the best first. MATCH has to name the table itself, not an alias.
+_SEARCH_MESSAGES = text("""
+    SELECT messages.* FROM messages_fts
+    JOIN messages ON messages.discord_id = messages_fts.rowid
+    WHERE messages_fts MATCH :match
+      AND messages.channel_id = :channel_id
+      AND messages.discord_id < :before
+      AND NOT messages.exclude_from_memory
+    ORDER BY bm25(messages_fts)
+    LIMIT :limit
+""")
+
+
+def _match_expression(query: str) -> str:
+    """
+    query as an FTS5 search for any of its words, e.g. 'tacos on friday?' ->
+    '"tacos" OR "on" OR "friday"'. Each word is quoted, so quotes, -, :, *, AND
+    and the like in query are searched for as text, never read as FTS5 syntax
+    (which would fail or search for the wrong thing). OR, not FTS5's default
+    AND, so a message needn't have every word: BM25 ranks the ones with more,
+    and rarer, words first. "" if query has no words.
+    """
+    return " OR ".join(f'"{word}"' for word in re.findall(r"\w+", query))
 
 
 class Store:
@@ -183,6 +274,35 @@ class Store:
                 query.order_by(Msg.discord_id.desc()).limit(limit)
             ).all()
         return list(reversed(newest_first))
+
+    def search_messages(
+        self, channel_id: int, query: str, limit: int, before: int | None = None
+    ) -> list[Msg]:
+        """
+        The `limit` messages in the channel that best match query, ranked by
+        BM25 (see messages_fts), then returned oldest first. A message matches
+        if it has any of query's words, in any form ("trading" finds "trade");
+        ones with more of the words, and rarer ones, rank higher.
+
+        With before (a message's discord_id), only messages sent before it are
+        searched: pass the message being answered, or it finds itself.
+        Messages marked exclude_from_memory are never returned.
+        """
+        match = _match_expression(query)
+        if not match:
+            return []
+        with self._sessions() as session:
+            best_first = session.scalars(
+                select(Msg).from_statement(_SEARCH_MESSAGES),
+                {
+                    "match": match,
+                    "channel_id": channel_id,
+                    # Discord IDs are positive, so 2**63 - 1 means "no limit"
+                    "before": before if before is not None else 2**63 - 1,
+                    "limit": limit,
+                },
+            ).all()
+        return sorted(best_first, key=lambda msg: msg.discord_id)
 
     # --- Memory extraction ---------------------------------------------------
     # Each channel has a cursor: the last message already read for facts.

@@ -21,6 +21,7 @@ from db.store import Store
 from services.account_service import AccountService
 from services.llm_service import LLMService
 from services.memory_service import MemoryService
+from tools.chat_tools import ChatTools
 from tools.combined_tools import CombinedTools
 from tools.stock_tools import StockTools
 from utils.skills import Skill
@@ -63,6 +64,7 @@ class MessageService:
         max_history: int = 50,
         timezone: tzinfo | None = None,
         skills: list[Skill] | None = None,
+        chat_search_results: int = 6,
     ) -> None:
         self.store = store
         self.chat_llm = chat_llm
@@ -74,6 +76,8 @@ class MessageService:
         self.timezone = timezone
         # Extra instructions added only to replies that need them (skills/)
         self.skills = skills or []
+        # Most messages one chat search returns (ChatTools)
+        self.chat_search_results = chat_search_results
         # One lock per channel, so messages in a channel are handled one at a
         # time, in order, while different channels don't wait on each other.
         self._locks: dict[int, asyncio.Lock] = {}
@@ -232,15 +236,23 @@ class MessageService:
             f"Write your reply to {latest.author_name}."
         )
 
-        # The chat model's own tools (stocks, time, NFL), plus the memory tool
-        # bound to this person and this kind of memory, and the account tools
-        # bound to this person. Built here, for this reply only, so the model
-        # can never choose whose memory it writes or whose account it trades in.
+        # The chat model's own tools (time, NFL, web search), plus tools built
+        # for this reply only: stock tools, chat search bound to this channel,
+        # the memory tool bound to this person and this kind of memory, and the
+        # account tools bound to this person. So the model can never choose
+        # which channel it searches, whose memory it writes or whose account it
+        # trades in.
         memory_tools = self.memory.tools_for(user.user_id, public=not channel.is_dm)
         account_tools = self.accounts.tools_for(user.user_id)
         # Per reply too: the history tool leaves its table behind for this reply to post
         stock_tools = StockTools()
-        tools = CombinedTools(self.chat_llm.tools, stock_tools, memory_tools, account_tools)
+        # Bound to this channel, so the model can only search the conversation
+        # it's in, and to this message, so the question doesn't find itself
+        chat_tools = ChatTools(
+            self.store, channel.channel_id, before=msg.discord_id,
+            timezone=self.timezone, max_results=self.chat_search_results,
+        )
+        tools = CombinedTools(self.chat_llm.tools, stock_tools, chat_tools, memory_tools, account_tools)
 
         reply = await self.chat_llm.chat(
             [

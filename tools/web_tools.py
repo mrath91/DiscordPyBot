@@ -25,13 +25,10 @@ log = logging.getLogger(__name__)
 # The tools WebSearchTools offers, for startup to list
 TOOL_NAMES = ("web_search", "visit_page")
 
-# How many results every search returns. Fixed here, not chosen by the model:
-# each result means a page fetch, and a model asking for 50 would mean 50.
-MAX_RESULTS = 6
-# Longest snippet per search result, and longest page text visit_page returns,
-# in characters, so a search or one long article can't swamp the model's context
+# Longest snippet per search result, in characters, so a search can't swamp
+# the model's context. (How many results, and the longest page text, are
+# settings: see WebSearchTools.)
 SNIPPET_CHARS = 500
-PAGE_CHARS = 4000
 # Seconds to wait for one page before giving up on it
 PAGE_TIMEOUT = 5
 # Most redirects followed for one page; each hop is checked like the first URL
@@ -70,6 +67,15 @@ class WebSearchTools:
     call), like every toolset in tools/.
     """
 
+    def __init__(self, max_results: int = 6, page_chars: int = 4000) -> None:
+        """
+        max_results: results every search returns. Fixed here, not chosen by
+        the model: each result means a page fetch.
+        page_chars: longest page text visit_page returns, in characters.
+        """
+        self.max_results = max_results
+        self.page_chars = page_chars
+
     def ollama_tools(self) -> list[dict]:
         """This toolset's tools, in the format Ollama's chat(tools=...) expects."""
         # The model decides when to call a tool from its description alone
@@ -101,7 +107,7 @@ class WebSearchTools:
                 "name": "visit_page",
                 "description": (
                     "Read the text of a web page, e.g. a search result whose snippet wasn't "
-                    f"enough, or a link someone posted. Returns up to {PAGE_CHARS:,} characters."
+                    f"enough, or a link someone posted. Returns up to {self.page_chars:,} characters."
                 ),
                 "parameters": {
                     "type": "object",
@@ -134,12 +140,12 @@ class WebSearchTools:
 
     def web_search(self, query: str) -> str:
         """
-        The top MAX_RESULTS results for query, as text for the model. Each
+        The top max_results results for query, as text for the model. Each
         snippet is the start of the page's own text, or the search engine's
         summary when the page can't be read (blocked, not HTML, too slow...).
         Blocks while it fetches.
         """
-        results = _search(query)
+        results = _search(query, self.max_results)
         if not results:
             return f"No results found for '{query}'. Search engines sometimes refuse; try again or rephrase."
 
@@ -156,12 +162,12 @@ class WebSearchTools:
         return "\n".join(lines)
 
     def visit_page(self, url: str) -> str:
-        """The page's readable text, up to PAGE_CHARS, as text for the model. Blocks while it fetches."""
+        """The page's readable text, up to page_chars, as text for the model. Blocks while it fetches."""
         text = _page_text(url)
         if not text:
             return f"Couldn't read {url}: it may be blocked, not a web page, or too slow."
-        if len(text) > PAGE_CHARS:
-            text = text[:PAGE_CHARS] + " [cut off]"
+        if len(text) > self.page_chars:
+            text = text[:self.page_chars] + " [cut off]"
         return f"Text of {url}:\n{text}\n\n{_UNTRUSTED}"
 
 
@@ -173,9 +179,9 @@ def _text_argument(arguments: dict, key: str) -> str:
     return value
 
 
-def _search(query: str) -> list[dict]:
+def _search(query: str, max_results: int) -> list[dict]:
     """
-    Up to MAX_RESULTS results for query, each with a real http(s) link, best
+    Up to max_results results for query, each with a real http(s) link, best
     first. Backends are tried in turn until there are enough: one can fail,
     or give mostly relative redirect links ("/go/v1/...") that can't be
     fetched or shown. [] if none give any.
@@ -185,7 +191,7 @@ def _search(query: str) -> list[dict]:
     for backend in BACKENDS:
         try:
             # A few extra, to make up for the links dropped below
-            found = DDGS().text(query, max_results=MAX_RESULTS * 2, backend=backend)
+            found = DDGS().text(query, max_results=max_results * 2, backend=backend)
         except Exception as e:
             # ddgs raises when every engine it tried failed or found nothing.
             # Expected now and then, so one line, not a traceback.
@@ -196,11 +202,11 @@ def _search(query: str) -> list[dict]:
             if url.startswith(("http://", "https://")) and url not in seen:
                 seen.add(url)
                 results.append(result)
-        if len(results) >= MAX_RESULTS:
+        if len(results) >= max_results:
             break
     if not results:
         log.warning("Web search found nothing for %r", query)
-    return results[:MAX_RESULTS]
+    return results[:max_results]
 
 
 def _page_text(url: str) -> str:
