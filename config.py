@@ -53,8 +53,17 @@ RECORD_CLOSE_TIME: time = time(hour=17, minute=30, tzinfo=MARKET_TIMEZONE)
 DATA_DIR: Path = PROJECT_DIR / os.environ.get("DATA_DIR", "data")
 
 
+# Context budget: how much goes into the chat model's context. Lower these if
+# the model server says a request exceeds its context size.
 # How many of a channel's most recent messages the chat model sees
 MAX_MESSAGE_HISTORY: int = 16
+# Results per web search. Fixed here, not chosen by the model: each result
+# means a page fetch, and its text goes into the context.
+WEB_SEARCH_RESULTS: int = 6
+# Longest page text visit_page returns, in characters
+WEB_PAGE_CHARS: int = 4000
+# Most messages one search of the chat history returns
+CHAT_SEARCH_RESULTS: int = 6
 
 # Memory: each person has a markdown summary (public and private). The chat
 # model appends new facts to it; once MEMORY_REWRITE_AFTER facts have been

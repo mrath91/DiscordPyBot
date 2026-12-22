@@ -18,12 +18,13 @@ from services.llm_service import LLMService
 from services.memory_service import MemoryService
 from services.message_service import MessageService
 from tools.account_tools import TOOL_NAMES as ACCOUNT_TOOL_NAMES
+from tools.chat_tools import TOOL_NAMES as CHAT_TOOL_NAMES
 from tools.combined_tools import CombinedTools
 from tools.memory_tools import TOOL_NAMES as MEMORY_TOOL_NAMES
 from tools.nfl_tools import NFLTools
 from tools.stock_tools import TOOL_NAMES as STOCK_TOOL_NAMES
 from tools.time_tools import TimeTools
-from tools.web_search import WebSearchTools
+from tools.web_tools import WebSearchTools
 from utils.prompts import load_prompt
 from utils.skills import load_skills
 
@@ -31,10 +32,15 @@ log = logging.getLogger(__name__)
 
 async def run() -> None:
     # Tools with no user involved: one set, shared by every reply
-    tools = CombinedTools(TimeTools(), NFLTools(), WebSearchTools())
+    tools = CombinedTools(
+        TimeTools(),
+        NFLTools(),
+        WebSearchTools(max_results=config.WEB_SEARCH_RESULTS, page_chars=config.WEB_PAGE_CHARS),
+    )
     log.info("Tools: %s", ", ".join(t["function"]["name"] for t in tools.ollama_tools()))
     # Added to each reply, bound to the person answered
     log.info("Stock tools (per reply): %s", ", ".join(STOCK_TOOL_NAMES))
+    log.info("Chat search tools (per reply): %s", ", ".join(CHAT_TOOL_NAMES))
     log.info("Memory tools (per reply): %s", ", ".join(MEMORY_TOOL_NAMES))
     log.info("Account tools (per reply): %s", ", ".join(ACCOUNT_TOOL_NAMES))
     skills = load_skills(config.SKILL_DIR)
@@ -90,6 +96,7 @@ async def run() -> None:
             max_history=config.MAX_MESSAGE_HISTORY,
             timezone=config.REPORT_TIMEZONE,
             skills=skills,
+            chat_search_results=config.CHAT_SEARCH_RESULTS,
         )
         bot = Bot(
             handler=service.handle,
